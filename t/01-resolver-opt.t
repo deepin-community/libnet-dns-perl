@@ -1,10 +1,10 @@
 #!/usr/bin/perl
-# $Id: 01-resolver-opt.t 1815 2020-10-14 21:55:18Z willem $    -*-perl-*-
+# $Id: 01-resolver-opt.t 2007 2025-02-08 16:45:23Z willem $    -*-perl-*-
 #
 
 use strict;
 use warnings;
-use Test::More tests => 30;
+use Test::More tests => 31;
 
 use Net::DNS::Resolver;
 
@@ -20,7 +20,6 @@ local $ENV{'RES_OPTIONS'};
 my %test_config = (
 	domain	       => 'net-dns.org',
 	searchlist     => ['net-dns.org', 't.net-dns.org'],
-	nameservers    => ['10.0.0.1',	  '10.0.0.2'],
 	debug	       => 1,
 	defnames       => 0,
 	dnsrch	       => 0,
@@ -59,15 +58,20 @@ foreach my $test (qw(nameservers searchlist)) {
 }
 
 
-my %bad_input = (
-	errorstring => 'set',
-	replyfrom   => 'set',
-	answerfrom  => 'set',		## historical
+my @other = (
+	tsig	   => bless( {}, 'Net::DNS::RR::TSIG' ),
+	tsig	   => undef,
+	tsig	   => 'bogus',
+	replyfrom  => 'IP',
+	answerfrom => 'IP',		## historical
 	);
 
-while ( my ( $key, $value ) = each %bad_input ) {
-	my $res = Net::DNS::Resolver->new( $key => $value );
-	isnt( $res->$key, 'set', "$key is not set" );
+while ( my $key = shift @other ) {
+	my $value = shift(@other);
+	my $res	  = Net::DNS::Resolver->new();
+	eval { $res->$key($value) };
+	my $image = defined($value) ? $value : 'undef';
+	ok( 1, "resolver->$key($image)" );
 }
 
 

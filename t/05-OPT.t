@@ -1,117 +1,64 @@
 #!/usr/bin/perl
-# $Id: 05-OPT.t 1815 2020-10-14 21:55:18Z willem $	-*-perl-*-
+# $Id: 05-OPT.t 2059 2026-08-28 10:04:18Z willem $	-*-perl-*-
 #
 
 use strict;
 use warnings;
-use Test::More;
+use Test::More tests => 94;
+use TestToolkit;
 
 use Net::DNS;
 use Net::DNS::Parameters;
 
+use constant UTIL => scalar eval { require Scalar::Util; Scalar::Util->can('isdual') };	## no critic
 
-plan tests => 33 + scalar( keys %Net::DNS::Parameters::ednsoptionbyval );
 
-
-my $name = '.';
-my $type = 'OPT';
 my $code = 41;
-my @attr = qw( size rcode flags );
-my @data = qw( 1280 0 32768 );
-my @also = qw( version );
+my $type = 'OPT';
+my @attr = qw( version udpsize rcode flags );
+my $wire = '0000290000000000000000';
 
-my $wire = '0000290500000080000000';
+my $typecode = unpack 'xn', Net::DNS::RR->new( type => $type )->encode;
+is( $typecode, $code, "$type RR type code = $code" );
 
 
-{
-	my $typecode = unpack 'xn', Net::DNS::RR->new( name => '.', type => $type )->encode;
-	is( $typecode, $code, "$type RR type code = $code" );
-
-	my $hash = {};
-	@{$hash}{@attr} = @data;
-
-	my $rr = Net::DNS::RR->new(
-		name => $name,
-		type => $type,
-		%$hash
-		);
-
-	foreach (@attr) {
-		is( $rr->$_, $hash->{$_}, "expected result from rr->$_()" );
-	}
-
-	foreach (@also) {
-		my $value = $rr->$_;
-		ok( defined $rr->$_, "additional attribute rr->$_()" );
-	}
-
-	my $encoded = $rr->encode;
+for my $edns ( Net::DNS::Packet->new()->edns ) {
+	my $encoded = $edns->encode;
 	my $decoded = Net::DNS::RR->decode( \$encoded );
 	my $hex1    = uc unpack 'H*', $encoded;
 	my $hex2    = uc unpack 'H*', $decoded->encode;
 	is( $hex1, $hex2, 'encode/decode transparent' );
 	is( $hex1, $wire, 'encoded RDATA matches example' );
 
-	$rr->option( 10, 'rawbytes' );
-	like( $rr->string, '/EDNS/', 'string method works' );
-}
+	like( $edns->string, '/EDNS-VERSION/', '$edns->string works' );
 
+	$edns->rdata( pack 'H*', '00040002beef' );
+	like( $edns->plain, '/TYPE41/', '$edns->generic works' );    # join token(generic)
 
-{
-	my $rr = Net::DNS::RR->new( name => '.', type => $type );
+	$edns->version(1);
+	like( $edns->string, '/EDNS-VERSION/', '$edns->string (version 1)' );
+
 	foreach (@attr) {
-		my $initial = 0x5A5;
-		my $changed = 0xA5A;
-		$rr->{$_} = $initial;
-		is( $rr->$_($changed), $changed, "rr->$_(x) returns function argument" );
-		is( $rr->$_(),	       $changed, "rr->$_(x) changes attribute value" );
+		my $changed = 0xbeef;
+		is( $edns->$_($changed), $changed, "edns->$_(x) returns function argument" );
+		is( $edns->$_(),	 $changed, "edns->$_()	returns changed value" );
+		$edns->$_(0);
+	}
+
+	foreach my $method (qw(class ttl size)) {
+		exception( "deprecated $method method", sub { $edns->$method(512) } );
+		noexception( "$method warning not repeated", sub { $edns->$method(512) } );
 	}
 }
 
 
-foreach my $method (qw(class ttl)) {
-	my $rr = Net::DNS::RR->new( name => '.', type => $type );
-	local $SIG{__WARN__} = sub { die @_ };
-
-	eval { $rr->$method(512) };
-	my ($warning) = split /\n/, "$@\n";
-	ok( 1, "deprecated $method method:\t[$warning]" );	# warning may, or may not, be first
-
-	eval { $rr->$method(512) };
-	my ($repeated) = split /\n/, "$@\n";
-	ok( !$repeated, "warning not repeated\t[$repeated]" );
-}
-
-
-{
-	my $rr = Net::DNS::RR->new( type => $type, version => 1, rcode => 16 );
-	$rr->{rdlength} = 0;					# inbound OPT RR only
-	like( $rr->string, '/BADVER/', 'opt->rcode(16)' );
-}
-
-
-{
-	my $rr = Net::DNS::RR->new( name => '.', type => $type, rcode => 1 );
-	like( $rr->string, '/NOERROR/', 'opt->rcode(1)' );
-}
-
-
-{
-	my $edns = Net::DNS::RR->new( name => '.', type => $type );
-
-	ok( ref($edns), 'new OPT RR created' );
-
+for my $edns ( Net::DNS::Packet->new()->edns ) {
 	is( scalar( $edns->options ), 0, 'EDNS option list initially empty' );
 
-	ok( !$edns->_format_option(0), 'format non-existent option(0)' );
-
 	my $non_existent = $edns->option(0);
-	is( $non_existent, undef, '$undef = option(0)' );
+	is( $non_existent, undef, 'non-existent option(0) returns undef' );
 
-	my @non_existent = $edns->option(0);
-	is( scalar(@non_existent), 0, '@empty = option(0)' );
-
-	ok( !$edns->_specified, 'state unmodified by existence probes' );
+	ok( !$edns->_specified, 'state unmodified by existence probe' );
 
 	$edns->option( 0 => '' );
 	is( scalar( $edns->options ), 1, 'insert EDNS option' );
@@ -119,68 +66,145 @@ foreach my $method (qw(class ttl)) {
 	$edns->option( 0 => undef );
 	is( scalar( $edns->options ), 0, 'delete EDNS option' );
 
+	ok( !$edns->_specified, 'state unmodified following delete' );
 
-	foreach my $option ( keys %Net::DNS::Parameters::ednsoptionbyval ) {
-		$edns->option( $option => 'rawbytes' );
+	my @transgression = ( {8 => {"FAMILY" => 99}}, {8 => {"BASE16" => '00990000'}}, {65001 => []} );
+	foreach (@transgression) {
+		my @test = _presentable($_);
+		my ($option) = keys %$_;
+		exception( "compose(@test)", sub { $edns->option(%$_); my @value = $edns->option($option) } );
 	}
-
-
-	$edns->option( 4 => '' );
-	is( length( $edns->option(4) ), 0, "option 4 => ''" );
-
-	$edns->option( DAU => [5, 7, 8, 10] );
-	is( length( $edns->option(5) ), 4, "option DAU => [5, 7, 8, 10]" );
-
-	$edns->option( 10 => {'CLIENT-COOKIE' => 'rawbytes'} );
-	is( length( $edns->option(10) ), 8, "option 10 => {CLIENT-COOKIE => ... }" );
-
-
-	$edns->option( 5 => pack 'H*', '0507080A0D0E0F10' );
-
-	$edns->option( 6 => pack 'H*', '010204' );
-
-	$edns->option( 7 => pack 'H*', '01' );
-
-	$edns->option( 8 => pack 'H*', '000117007b7b7a' );
-
-	$edns->option( 9 => pack 'H*', '00093A80' );
-
-	$edns->option( 10 => pack 'H*', '010000005EC233441122334455667788' );
-
-	$edns->option( 11 => pack 'H*', '00C8' );
-
-	$edns->option( 12 => pack 'x100' );
-
-	$edns->option( 13 => pack 'H*', '03636F6D00' );
-
-	$edns->option( 15 => pack 'H*', '007B' );
-
-
-	foreach my $option ( sort { $a <=> $b } keys %Net::DNS::Parameters::ednsoptionbyval ) {
-		my $content = $edns->option($option);		# check option interpretation
-
-		my @interpretation = $edns->option($option);
-		$edns->option( $option => (@interpretation) );
-
-		my $uninterpreted = $edns->option($option);
-		is( $uninterpreted, $content, "compose/decompose option $option" );
-	}
-
-
-	eval { $edns->option( 65001 => ( '', '' ) ) };
-	my ($exception) = split /\n/, "$@\n";
-	ok( $exception, "unable to compose option:\t[$exception]" );
-
-
-	my $options = $edns->options;
-	my $encoded = $edns->encode;
-	my $decoded = Net::DNS::RR->decode( \$encoded );
-	my @result  = $decoded->options;
-	is( scalar(@result), $options, 'expected number of options' );
-
-	$edns->print;
 }
 
 
+my @testcase = (
+	["UPDATE-LEASE"	 => [86400, 604800]],
+	["NSID"		 => {"OPTION-DATA" => "rawbytes"}],
+	["4"		 => {"OPTION-DATA" => ""}],
+	["DAU"		 => ( 8, 10, 13, 14, 15, 16 )],
+	["DHU"		 => ( 1, 2,  4 )],
+	["N3U"		 => 1],
+	["CLIENT-SUBNET" => ( "FAMILY" => 1, "ADDRESS" => "192.0.2.1", "SOURCE-PREFIX" => 24 )],
+	["CLIENT-SUBNET" => {"BASE16" => "0002380020010db8fd1342"}],
+	["EXPIRE"	 => 604800],
+	[["COOKIE" => ["7261776279746573", ""]], ["COOKIE" => "7261776279746573"]],
+	["TCP-KEEPALIVE" => 200],
+	[["PADDING" => {"OPTION-DATA" => ""}], ["PADDING" => 0], ["PADDING" => ""]],
+	["PADDING"	    => {"OPTION-DATA" => "rawbytes"}],
+	["PADDING"	    => 100],
+	["CHAIN"	    => {"BASE16" => "076578616d706c6500"}],
+	["KEY-TAG"	    => ( 29281, 30562, 31092, 25971 )],
+	["EXTENDED-ERROR"   => ( "INFO-CODE" => 123 )],
+	["EXTENDED-ERROR"   => ( "INFO-CODE" => 0, "EXTRA-TEXT" => '{JSON: unparsable}' )],
+	["EXTENDED-ERROR"   => ( "INFO-CODE" => 0, "EXTRA-TEXT" => '{"JSON":"EXAMPLE"}' )],
+	["STRUCTURED-ERROR" => {"OPTION-LENGTH" => 0}],
+	["REPORT-CHANNEL"   => ( "AGENT-DOMAIN" => "example." )],
+	[["ZONEVERSION" => ""], ["ZONEVERSION" => {"OPTION-DATA" => ""}], ["ZONEVERSION" => []]],
+	["ZONEVERSION"	=> [2, 0, "12345678"]],
+	["MQTYPE-QUERY" => ( 43, 48 )],
+	);
+
+
+my $edns = Net::DNS::Packet->new()->edns;
+
+foreach (@testcase) {
+	my ( $canonical, @alternative ) = ref( $$_[0] ) eq 'ARRAY' ? @$_ : $_;
+	my ( $option,	 @value )	= @$canonical;
+	my @presentable = _presentable(@value);
+	$edns->option( $option => @value );
+	my $result = $edns->option($option);
+	ok( defined($result), qq[compose( "$option" => @presentable )] );
+	my $expect = defined($result) ? unpack( 'H*', $result ) : $result;
+	my ($interpretation) = $edns->option($option);		# check option interpretation
+
+	foreach ( [%$interpretation], @alternative ) {
+		my ( $option, @value ) = @$_;
+		my @presentable = _presentable(@value);
+		$edns->option( $option, @value );
+		my $value  = $edns->option($option);
+		my $result = defined($value) ? unpack( 'H*', $value ) : $value;
+		is( $result, $expect, qq[compose( "$option" => @presentable )] );
+	}
+}
+
+
+is( Net::DNS::RR::OPT::_JSONify(undef),	  'null',      '_JSONify undef' );
+is( Net::DNS::RR::OPT::_JSONify(1234567), '1234567',   '_JSONify integer' );
+is( Net::DNS::RR::OPT::_JSONify('12345'), '12345',     '_JSONify string integer' );
+is( Net::DNS::RR::OPT::_JSONify('1.234'), '1.234',     '_JSONify string non-integer' );
+is( Net::DNS::RR::OPT::_JSONify('1e+20'), '1e+20',     '_JSONify string with exponent' );
+is( Net::DNS::RR::OPT::_JSONify('abcde'), '"abcde"',   '_JSONify non-numeric string' );
+is( Net::DNS::RR::OPT::_JSONify('\\092'), '"\\\\092"', '_JSONify escape character' );
+is( Net::DNS::RR::OPT::_JSONify( [] ),	  '[]',	       '_JSONify empty array' );
+is( Net::DNS::RR::OPT::_JSONify( {} ),	  '{}',	       '_JSONify empty hash' );
+
+my @json = Net::DNS::RR::OPT::_JSONify( {'BASE16' => '1234'} );
+is( "@json", qq[{"BASE16": "1234"}], 'short BASE16 string' );
+
+
+$edns->print;
+
+my $options = $edns->options;
+my $encoded = $edns->encode;
+my $decoded = Net::DNS::RR->decode( \$encoded );
+my @result  = $decoded->options;
+is( scalar(@result), $options, "expected number of options ($options)" );
+
+
+my $multiple = '. 0 CLASS0 TYPE41 \# 30 00130006010012345678 00130006020012345678 00130006030012345678';
+for my $edns ( Net::DNS::RR->new($multiple) ) {
+	my $encoded = $edns->encode;
+	my $decoded = Net::DNS::RR->decode( \$encoded );
+	my @value   = $decoded->option('ZONEVERSION');
+	is( scalar(@value), 3, 'EDNS multi-instance ZONEVERSION option' );
+	$edns->print;
+}
+
 exit;
+
+
+sub _presentable {
+	my ( $value, @list ) = @_;
+	if ( scalar @list ) {		## unstructured argument list
+		my @token = _presentable( [$value, @list] );
+		pop @token;
+		shift @token;
+		return @token;
+	}
+
+	if ( ref($value) eq 'HASH' ) {
+		my @tags = keys %$value;
+		my $tail = pop @tags;
+		my @body = map {
+			my ( $a, @z ) = _presentable( $$value{$_} );
+			unshift @z, qq("$_" => $a);
+			$z[-1] .= ',';
+			@z;
+		} @tags;
+		my ( $a, @tail ) = _presentable( $$value{$tail} );
+		unshift @tail, qq("$tail" => $a);
+		return ( '{', @body, @tail, '}' );
+	}
+
+	if ( ref($value) eq 'ARRAY' ) {
+		my @array = @$value;
+		return qq([ ]) unless scalar @array;
+		my @tail = _presentable( pop @array );
+		my @body = map { my @x = _presentable($_); $x[-1] .= ','; @x } @array;
+		return ( '[', @body, @tail, ']' );
+	}
+
+	my $string = "$value";		## stringify, then use isdual() as discriminant
+	return $string if UTIL && Scalar::Util::isdual($value); # native integer
+	for ($string) {
+		unless ( utf8::is_utf8($value) ) {
+			return $_ if /^-?\d{1,10}$/;		# integer (string representation)
+			return $_ if /^-?\d+\.\d+$/;		# non-integer
+			return $_ if /^-?\d(\.\d*)?e[+-]\d\d?$/;
+		}
+		s/^"(.*)"$/$1/;					# strip enclosing quotes
+		s/"/\\"/g;					# escape interior quotes
+	}
+	return qq("$string");
+}
 

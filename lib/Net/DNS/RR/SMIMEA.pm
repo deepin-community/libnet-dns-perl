@@ -2,7 +2,7 @@ package Net::DNS::RR::SMIMEA;
 
 use strict;
 use warnings;
-our $VERSION = (qw$Id: SMIMEA.pm 1814 2020-10-14 21:49:16Z willem $)[2];
+our $VERSION = (qw$Id: SMIMEA.pm 2003 2025-01-21 12:06:06Z willem $)[2];
 
 use base qw(Net::DNS::RR);
 
@@ -21,8 +21,7 @@ use constant BABBLE => defined eval { require Digest::BubbleBabble };
 
 
 sub _decode_rdata {			## decode rdata from wire-format octet string
-	my $self = shift;
-	my ( $data, $offset ) = @_;
+	my ( $self, $data, $offset ) = @_;
 
 	my $next = $offset + $self->{rdlength};
 
@@ -51,51 +50,46 @@ sub _format_rdata {			## format rdata portion of RR string.
 
 
 sub _parse_rdata {			## populate RR from rdata in argument list
-	my $self = shift;
+	my ( $self, @argument ) = @_;
 
-	$self->usage(shift);
-	$self->selector(shift);
-	$self->matchingtype(shift);
-	$self->cert(@_);
+	for (qw(usage selector matchingtype)) { $self->$_( shift @argument ) }
+	$self->cert(@argument);
 	return;
 }
 
 
 sub usage {
-	my $self = shift;
-
-	$self->{usage} = 0 + shift if scalar @_;
+	my ( $self, @value ) = @_;
+	for (@value) { $self->{usage} = 0 + $_ }
 	return $self->{usage} || 0;
 }
 
 
 sub selector {
-	my $self = shift;
-
-	$self->{selector} = 0 + shift if scalar @_;
+	my ( $self, @value ) = @_;
+	for (@value) { $self->{selector} = 0 + $_ }
 	return $self->{selector} || 0;
 }
 
 
 sub matchingtype {
-	my $self = shift;
-
-	$self->{matchingtype} = 0 + shift if scalar @_;
+	my ( $self, @value ) = @_;
+	for (@value) { $self->{matchingtype} = 0 + $_ }
 	return $self->{matchingtype} || 0;
 }
 
 
 sub cert {
-	my $self = shift;
-	return unpack "H*", $self->certbin() unless scalar @_;
-	return $self->certbin( pack "H*", join "", map { /^"*([\dA-Fa-f]*)"*$/ || croak("corrupt hex"); $1 } @_ );
+	my ( $self, @value ) = @_;
+	return unpack "H*", $self->certbin() unless scalar @value;
+	my @hex = map { /^"*([\dA-Fa-f]*)"*$/ || croak("corrupt hex"); $1 } @value;
+	return $self->certbin( pack "H*", join "", @hex );
 }
 
 
 sub certbin {
-	my $self = shift;
-
-	$self->{certbin} = shift if scalar @_;
+	my ( $self, @value ) = @_;
+	for (@value) { $self->{certbin} = $_ }
 	return $self->{certbin} || "";
 }
 
@@ -114,8 +108,8 @@ __END__
 
 =head1 SYNOPSIS
 
-    use Net::DNS;
-    $rr = Net::DNS::RR->new('name SMIMEA usage selector matchingtype certificate');
+	use Net::DNS;
+	$rr = Net::DNS::RR->new('name SMIMEA usage selector matchingtype certificate');
 
 =head1 DESCRIPTION
 
@@ -137,24 +131,24 @@ other unpredictable behaviour.
 
 =head2 usage
 
-    $usage = $rr->usage;
-    $rr->usage( $usage );
+	$usage = $rr->usage;
+	$rr->usage( $usage );
 
 8-bit integer value which specifies the provided association that
 will be used to match the certificate.
 
 =head2 selector
 
-    $selector = $rr->selector;
-    $rr->selector( $selector );
+	$selector = $rr->selector;
+	$rr->selector( $selector );
 
 8-bit integer value which specifies which part of the certificate
 presented by the server will be matched against the association data.
 
 =head2 matchingtype
 
-    $matchingtype = $rr->matchingtype;
-    $rr->matchingtype( $matchingtype );
+	$matchingtype = $rr->matchingtype;
+	$rr->matchingtype( $matchingtype );
 
 8-bit integer value which specifies how the certificate association
 is presented.
@@ -163,21 +157,21 @@ is presented.
 
 =head2 cert
 
-    $cert = $rr->cert;
-    $rr->cert( $cert );
+	$cert = $rr->cert;
+	$rr->cert( $cert );
 
 Hexadecimal representation of the certificate data.
 
 =head2 certbin
 
-    $certbin = $rr->certbin;
-    $rr->certbin( $certbin );
+	$certbin = $rr->certbin;
+	$rr->certbin( $certbin );
 
 Binary representation of the certificate data.
 
 =head2 babble
 
-    print $rr->babble;
+	print $rr->babble;
 
 The babble() method returns the 'BubbleBabble' representation of the
 digest if the Digest::BubbleBabble package is available, otherwise
@@ -205,7 +199,7 @@ Package template (c)2009,2012 O.M.Kolkman and R.W.Franks.
 
 Permission to use, copy, modify, and distribute this software and its
 documentation for any purpose and without fee is hereby granted, provided
-that the above copyright notice appear in all copies and that both that
+that the original copyright notices appear in all copies and that both
 copyright notice and this permission notice appear in supporting
 documentation, and that the name of the author not be used in advertising
 or publicity pertaining to distribution of the software without specific
@@ -222,7 +216,8 @@ DEALINGS IN THE SOFTWARE.
 
 =head1 SEE ALSO
 
-L<perl>, L<Net::DNS>, L<Net::DNS::RR>, RFC8162,
-RFC6698
+L<perl> L<Net::DNS> L<Net::DNS::RR>
+L<RFC8162|https://iana.org/go/rfc8162>
+L<RFC6698|https://iana.org/go/rfc6698>
 
 =cut

@@ -44,10 +44,12 @@ lib/Net/DNS/RR/CDS.pm
 lib/Net/DNS/RR/CERT.pm
 lib/Net/DNS/RR/CNAME.pm
 lib/Net/DNS/RR/CSYNC.pm
+lib/Net/DNS/RR/DELEG.pm
 lib/Net/DNS/RR/DHCID.pm
 lib/Net/DNS/RR/DNAME.pm
 lib/Net/DNS/RR/DNSKEY.pm
 lib/Net/DNS/RR/DS.pm
+lib/Net/DNS/RR/DSYNC.pm
 lib/Net/DNS/RR/EUI48.pm
 lib/Net/DNS/RR/EUI64.pm
 lib/Net/DNS/RR/GPOS.pm
@@ -78,6 +80,7 @@ lib/Net/DNS/RR/OPENPGPKEY.pm
 lib/Net/DNS/RR/OPT.pm
 lib/Net/DNS/RR/PTR.pm
 lib/Net/DNS/RR/PX.pm
+lib/Net/DNS/RR/RESINFO.pm
 lib/Net/DNS/RR/RP.pm
 lib/Net/DNS/RR/RRSIG.pm
 lib/Net/DNS/RR/RT.pm
@@ -133,10 +136,12 @@ t/05-CDS.t
 t/05-CERT.t
 t/05-CNAME.t
 t/05-CSYNC.t
+t/05-DELEG.t
 t/05-DHCID.t
 t/05-DNAME.t
 t/05-DNSKEY.t
 t/05-DS.t
+t/05-DSYNC.t
 t/05-EUI48.t
 t/05-EUI64.t
 t/05-HINFO.t
@@ -180,7 +185,7 @@ t/05-TXT.t
 t/05-URI.t
 t/05-X25.t
 t/05-ZONEMD.t
-t/06-packet-unique-push.t
+t/06-update-unique-push.t
 t/06-update.t
 t/07-rrsort.t
 t/07-zonefile.t
@@ -206,7 +211,7 @@ t/54-DS-SHA384.t
 t/71-TSIG-create.t
 t/72-TSIG-verify.t
 t/99-cleanup.t
-t/NonFatal.pm
+t/TestToolkit.pm
 t/custom.txt
 META.yml                                 Module YAML meta-data (added by MakeMaker)
 META.json                                Module JSON meta-data (added by MakeMaker)

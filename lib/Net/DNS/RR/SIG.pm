@@ -1,16 +1,8 @@
-
-#	pre-5.14.0 perl inadvertently destroys signal handlers
-#	http://rt.perl.org/rt3/Public/Bug/Display.html?id=76138
-use strict;
-use warnings;
-local %SIG;
-
-
 package Net::DNS::RR::SIG;
 
 use strict;
 use warnings;
-our $VERSION = (qw$Id: SIG.pm 1819 2020-10-19 08:07:24Z willem $)[2];
+our $VERSION = (qw$Id: SIG.pm 2057 2026-07-16 10:05:04Z willem $)[2];
 
 use base qw(Net::DNS::RR);
 
@@ -34,59 +26,54 @@ use constant UTIL => defined eval { require Scalar::Util; };
 
 eval { require MIME::Base64 };
 
-# IMPORTANT: Downstream distros MUST NOT create dependencies on Net::DNS::SEC	(strong crypto prohibited in many territories)
-use constant USESEC => defined $INC{'Net/DNS/SEC.pm'};		# Discover how we got here, without exposing any crypto
-								# Discourage static code analysers and casual greppers
-use constant DNSSEC => USESEC && defined eval join '', qw(r e q u i r e), ' Net::DNS', qw(:: SEC :: Private);	## no critic
+## IMPORTANT: MUST NOT include crypto packages in metadata (strong crypto prohibited in many territories)
+use constant DNSSEC => defined $INC{'Net/DNS/SEC.pm'};	## Discover how we got here, without exposing any crypto
 
-my @index;
+my @algorithms;
+my @deprecated;
 if (DNSSEC) {
-	my $key = Net::DNS::RR->new( type => 'DNSKEY', key => 'AwEAAQ==' );
-	foreach my $class ( map {"Net::DNS::SEC::$_"} qw(RSA DSA ECCGOST ECDSA EdDSA) ) {
-		my @algorithms = eval join '', qw(r e q u i r e), " $class; $class->_index";	## no critic
-		@algorithms = grep { eval { $key->algorithm($_); $class->verify( '', $key, '' ); 1 } } ( 1 .. 16 )
-				unless scalar(@algorithms);	# Grotesquely inefficient; but need to support pre-1.14 API
-		push @index, map { ( $_ => $class ) } @algorithms;
+	foreach my $class ( map {"Net::DNS::SEC::$_"} qw(Private DSA RSA ECDSA EdDSA Digest SM2) ) {
+		my @index = eval join '', qw(r e q u i r e), " $class; ${class}::_index()";	## no critic
+		push @algorithms, map { ( $_ => $class ) } @index;
+		push @deprecated, eval "${class}::_deprecate()";			   	## no critic
 	}
+	croak 'Net::DNS::SEC version not supported' unless scalar(@algorithms);
 }
 
-my %DNSSEC_verify = @index;
-my %DNSSEC_siggen = @index;
+my %DNSSEC_verify = @algorithms;
+my %DNSSEC_siggen = @algorithms;
 
 my @field = qw(typecovered algorithm labels orgttl sigexpiration siginception keytag);
 
 
 sub _decode_rdata {			## decode rdata from wire-format octet string
-	my $self = shift;
-	my ( $data, $offset, @opaque ) = @_;
+	my ( $self, $data, $offset, @opaque ) = @_;
 
 	my $limit = $offset + $self->{rdlength};
 	@{$self}{@field} = unpack "\@$offset n C2 N3 n", $$data;
-	( $self->{signame}, $offset ) = Net::DNS::DomainName2535->decode( $data, $offset + 18 );
+	( $self->{signame}, $offset ) = Net::DNS::DomainName->decode( $data, $offset + 18, @opaque );
 	$self->{sigbin} = substr $$data, $offset, $limit - $offset;
 
 	croak('misplaced or corrupt SIG') unless $limit == length $$data;
-	my $raw = substr $$data, 0, $self->{offset};
+	my $raw = substr $$data, 0, $self->{offset}++;
 	$self->{rawref} = \$raw;
 	return;
 }
 
 
 sub _encode_rdata {			## encode rdata as wire-format octet string
-	my $self = shift;
-	my ( $offset, @opaque ) = @_;
-
-	my ( $hash, $packet ) = @opaque;
+	my ( $self, $offset, @opaque ) = @_;
 
 	my $signame = $self->{signame};
 
 	if ( DNSSEC && !$self->{sigbin} ) {
+		my ( undef, $packet ) = @opaque;
 		my $private = delete $self->{private};		# one shot is all you get
 		my $sigdata = $self->_CreateSigData($packet);
 		$self->_CreateSig( $sigdata, $private || die 'missing key reference' );
 	}
 
-	return pack 'n C2 N3 n a* a*', @{$self}{@field}, $signame->encode, $self->sigbin;
+	return pack 'n C2 N3 n a* a*', @{$self}{@field}, $signame->canonical, $self->sigbin;
 }
 
 
@@ -101,10 +88,10 @@ sub _format_rdata {			## format rdata portion of RR string.
 
 
 sub _parse_rdata {			## populate RR from rdata in argument list
-	my $self = shift;
+	my ( $self, @argument ) = @_;
 
-	foreach ( @field, qw(signame) ) { $self->$_(shift) }
-	$self->signature(@_);
+	foreach ( @field, qw(signame) ) { $self->$_( shift @argument ) }
+	$self->signature(@argument);
 	return;
 }
 
@@ -122,84 +109,9 @@ sub _defaults {				## specify RR attribute default values
 }
 
 
-#
-# source: http://www.iana.org/assignments/dns-sec-alg-numbers
-#
-{
-	my @algbyname = (
-		'DELETE'	     => 0,			# [RFC4034][RFC4398][RFC8078]
-		'RSAMD5'	     => 1,			# [RFC3110][RFC4034]
-		'DH'		     => 2,			# [RFC2539]
-		'DSA'		     => 3,			# [RFC3755][RFC2536]
-					## Reserved	=> 4,	# [RFC6725]
-		'RSASHA1'	     => 5,			# [RFC3110][RFC4034]
-		'DSA-NSEC3-SHA1'     => 6,			# [RFC5155]
-		'RSASHA1-NSEC3-SHA1' => 7,			# [RFC5155]
-		'RSASHA256'	     => 8,			# [RFC5702]
-					## Reserved	=> 9,	# [RFC6725]
-		'RSASHA512'	     => 10,			# [RFC5702]
-					## Reserved	=> 11,	# [RFC6725]
-		'ECC-GOST'	     => 12,			# [RFC5933]
-		'ECDSAP256SHA256'    => 13,			# [RFC6605]
-		'ECDSAP384SHA384'    => 14,			# [RFC6605]
-		'ED25519'	     => 15,			# [RFC8080]
-		'ED448'		     => 16,			# [RFC8080]
-
-		'INDIRECT'   => 252,				# [RFC4034]
-		'PRIVATEDNS' => 253,				# [RFC4034]
-		'PRIVATEOID' => 254,				# [RFC4034]
-					## Reserved	=> 255,	# [RFC4034]
-		);
-
-	my %algbyval = reverse @algbyname;
-
-	foreach (@algbyname) { s/[\W_]//g; }			# strip non-alphanumerics
-	my @algrehash = map { /^\d/ ? ($_) x 3 : uc($_) } @algbyname;
-	my %algbyname = @algrehash;				# work around broken cperl
-
-	sub _algbyname {
-		my $arg = shift;
-		my $key = uc $arg;				# synthetic key
-		$key =~ s/[\W_]//g;				# strip non-alphanumerics
-		my $val = $algbyname{$key};
-		return $val if defined $val;
-		return $key =~ /^\d/ ? $arg : croak qq[unknown algorithm "$arg"];
-	}
-
-	sub _algbyval {
-		my $value = shift;
-		return $algbyval{$value} || return $value;
-	}
-}
-
-
-my %siglen = (
-	1  => 128,
-	3  => 41,
-	5  => 256,
-	6  => 41,
-	7  => 256,
-	8  => 256,
-	10 => 256,
-	12 => 64,
-	13 => 64,
-	14 => 96,
-	15 => 64,
-	16 => 114,
-	);
-
-
-sub _size {				## estimate encoded size
-	my $self  = shift;
-	my $clone = bless {%$self}, ref($self);			# shallow clone
-	$clone->sigbin( 'x' x $siglen{$self->algorithm} );
-	return length $clone->encode();
-}
-
-
 sub typecovered {
-	my $self = shift;					# uncoverable pod
-	$self->{typecovered} = typebyname(shift) if scalar @_;
+	my ( $self, @value ) = @_;				# uncoverable pod
+	for (@value) { $self->{typecovered} = typebyname($_) }
 	my $typecode = $self->{typecovered};
 	return defined $typecode ? typebyval($typecode) : undef;
 }
@@ -230,16 +142,16 @@ sub orgttl {
 
 
 sub sigexpiration {
-	my $self = shift;
-	$self->{sigexpiration} = _string2time(shift) if scalar @_;
+	my ( $self, @value ) = @_;
+	for (@value) { $self->{sigexpiration} = _string2time($_) }
 	my $time = $self->{sigexpiration};
 	return unless defined wantarray && defined $time;
 	return UTIL ? Scalar::Util::dualvar( $time, _time2string($time) ) : _time2string($time);
 }
 
 sub siginception {
-	my $self = shift;
-	$self->{siginception} = _string2time(shift) if scalar @_;
+	my ( $self, @value ) = @_;
+	for (@value) { $self->{siginception} = _string2time($_) }
 	my $time = $self->{siginception};
 	return unless defined wantarray && defined $time;
 	return UTIL ? Scalar::Util::dualvar( $time, _time2string($time) ) : _time2string($time);
@@ -250,40 +162,37 @@ sub sigex { return &sigexpiration; }	## historical
 sub sigin { return &siginception; }	## historical
 
 sub sigval {
-	my $self = shift;
+	my ( $self, @value ) = @_;
 	no integer;
-	( $self->{sigval} ) = map { int( 60.0 * $_ ) } @_;
+	( $self->{sigval} ) = map { int( 60.0 * $_ ) } @value;
 	return;
 }
 
 
 sub keytag {
-	my $self = shift;
-
-	$self->{keytag} = 0 + shift if scalar @_;
+	my ( $self, @value ) = @_;
+	for (@value) { $self->{keytag} = 0 + $_ }
 	return $self->{keytag} || 0;
 }
 
 
 sub signame {
-	my $self = shift;
-
-	$self->{signame} = Net::DNS::DomainName2535->new(shift) if scalar @_;
+	my ( $self, @value ) = @_;
+	for (@value) { $self->{signame} = Net::DNS::DomainName2535->new($_) }
 	return $self->{signame} ? $self->{signame}->name : undef;
 }
 
 
 sub sig {
-	my $self = shift;
-	return MIME::Base64::encode( $self->sigbin(), "" ) unless scalar @_;
-	return $self->sigbin( MIME::Base64::decode( join "", @_ ) );
+	my ( $self, @value ) = @_;
+	return MIME::Base64::encode( $self->sigbin(), "" ) unless scalar @value;
+	return $self->sigbin( MIME::Base64::decode( join "", @value ) );
 }
 
 
 sub sigbin {
-	my $self = shift;
-
-	$self->{sigbin} = shift if scalar @_;
+	my ( $self, @value ) = @_;
+	for (@value) { $self->{sigbin} = $_ }
 	return $self->{sigbin} || "";
 }
 
@@ -297,7 +206,7 @@ sub create {
 	} else {
 		my ( $class, $data, $priv_key, %etc ) = @_;
 
-		my $private = ref($priv_key) ? $priv_key : Net::DNS::SEC::Private->new($priv_key);
+		my $private = ref($priv_key) ? $priv_key : ( Net::DNS::SEC::Private->new($priv_key) );
 		croak 'Unable to parse private key' unless ref($private) eq 'Net::DNS::SEC::Private';
 
 		my $self = Net::DNS::RR->new(
@@ -423,6 +332,81 @@ sub vrfyerrstr {
 
 ########################################
 
+{
+	my @algbyname = (
+		'DELETE'	     => 0,			# [RFC4034][RFC4398][RFC8078]
+		'RSAMD5'	     => 1,			# [RFC3110][RFC4034]
+		'DH'		     => 2,			# [RFC2539]
+		'DSA'		     => 3,			# [RFC3755][RFC2536]
+					## Reserved	=> 4,	# [RFC6725]
+		'RSASHA1'	     => 5,			# [RFC3110][RFC4034]
+		'DSA-NSEC3-SHA1'     => 6,			# [RFC5155]
+		'RSASHA1-NSEC3-SHA1' => 7,			# [RFC5155]
+		'RSASHA256'	     => 8,			# [RFC5702]
+					## Reserved	=> 9,	# [RFC6725]
+		'RSASHA512'	     => 10,			# [RFC5702]
+					## Reserved	=> 11,	# [RFC6725]
+		'ECC-GOST'	     => 12,			# [RFC5933]
+		'ECDSAP256SHA256'    => 13,			# [RFC6605]
+		'ECDSAP384SHA384'    => 14,			# [RFC6605]
+		'ED25519'	     => 15,			# [RFC8080]
+		'ED448'		     => 16,			# [RFC8080]
+		'SM2SM3'	     => 17,			# [RFC9563]
+		'ECC-GOST12'	     => 23,			# [RFC9558]
+
+		'INDIRECT'   => 252,				# [RFC4034]
+		'PRIVATEDNS' => 253,				# [RFC4034]
+		'PRIVATEOID' => 254,				# [RFC4034]
+					## Reserved	=> 255,	# [RFC4034]
+		);
+
+	my %algbyval = reverse @algbyname;
+
+	foreach (@algbyname) { s/[\W_]//g; }			# strip non-alphanumerics
+	my @algrehash = map { /^\d/ ? ($_) x 3 : uc($_) } @algbyname;
+	my %algbyname = @algrehash;				# work around broken cperl
+
+	sub _algbyname {
+		my $arg = shift;
+		my $key = uc $arg;				# synthetic key
+		$key =~ s/[\W_]//g;				# strip non-alphanumerics
+		my $val = $algbyname{$key};
+		return $val if defined $val;
+		return $key =~ /^\d/ ? $arg : croak qq[unknown algorithm $arg];
+	}
+
+	sub _algbyval {
+		my $value = shift;
+		return $algbyval{$value} || return $value;
+	}
+}
+
+
+{
+	my %siglen = (
+		1  => 128,
+		3  => 41,
+		5  => 256,
+		6  => 41,
+		7  => 256,
+		8  => 256,
+		10 => 256,
+		12 => 64,
+		13 => 64,
+		14 => 96,
+		15 => 64,
+		16 => 114,
+		);
+
+	sub _size {			## estimate encoded size
+		my $self  = shift;
+		my $clone = bless {%$self}, ref($self);		# shallow clone
+		$clone->sigbin( 'x' x $siglen{$self->algorithm} );
+		return length $clone->encode();
+	}
+}
+
+
 sub _CreateSigData {
 	if (DNSSEC) {
 		my ( $self, $message ) = @_;
@@ -434,7 +418,7 @@ sub _CreateSigData {
 			my @part = qw(question answer authority additional);
 			my @size = map { scalar @{$message->{$_}} } @part;
 			my $rref = delete $self->{rawref};
-			my $data = $rref ? $$rref : $message->data;
+			my $data = $rref ? $$rref : $message->encode;
 			my ( $id, $status ) = unpack 'n2', $data;
 			my $hbin = pack 'n6 a*', $id, $status, @size;
 			$message = $hbin . substr $data, length $hbin;
@@ -448,18 +432,15 @@ sub _CreateSigData {
 }
 
 
-########################################
-
 sub _CreateSig {
 	if (DNSSEC) {
-		my $self = shift;
+		my ( $self, @argument ) = @_;
 
 		my $algorithm = $self->algorithm;
-		my $class     = $DNSSEC_siggen{$algorithm};
-
 		return eval {
+			my $class = $DNSSEC_siggen{$algorithm};
 			die "algorithm $algorithm not supported\n" unless $class;
-			$self->sigbin( $class->sign(@_) );
+			$self->sigbin( $class->sign(@argument) );
 		} || return croak "${@}signature generation failed";
 	}
 }
@@ -467,42 +448,39 @@ sub _CreateSig {
 
 sub _VerifySig {
 	if (DNSSEC) {
-		my $self = shift;
+		my ( $self, @argument ) = @_;
 
 		my $algorithm = $self->algorithm;
-		my $class     = $DNSSEC_verify{$algorithm};
-
-		my $retval = eval {
+		my $returnval = eval {
+			my $class = $DNSSEC_verify{$algorithm};
 			die "algorithm $algorithm not supported\n" unless $class;
-			$class->verify( @_, $self->sigbin );
+			$class->verify( @argument, $self->sigbin );
 		};
 
-		unless ($retval) {
+		unless ($returnval) {
 			$self->{vrfyerrstr} = "${@}signature verification failed";
 			print "\n", $self->{vrfyerrstr}, "\n" if DEBUG;
 			return 0;
 		}
 
-		# uncoverable branch true	# bug in Net::DNS::SEC or dependencies
-		croak "unknown error in $class->verify" unless $retval == 1;
+		# uncoverable branch true	# unexpected return value from EVP_DigestVerify
+		croak "internal error in algorithm $algorithm verification" unless $returnval == 1;
 		print "\nalgorithm $algorithm verification successful\n" if DEBUG;
-		return 1;
+		return $returnval;
 	}
 }
 
 
 sub _ordered() {			## irreflexive 32-bit partial ordering
-	use integer;
 	my ( $n1, $n2 ) = @_;
 
 	return 0 unless defined $n2;				# ( any, undef )
 	return 1 unless defined $n1;				# ( undef, any )
 
 	# unwise to assume 64-bit arithmetic, or that 32-bit integer overflow goes unpunished
-	if ( $n2 < 0 ) {					# fold, leaving $n2 non-negative
-		$n1 = ( $n1 & 0xFFFFFFFF ) ^ 0x80000000;	# -2**31 <= $n1 < 2**32
-		$n2 = ( $n2 & 0x7FFFFFFF );			#  0	 <= $n2 < 2**31
-	}
+	use integer;						# fold, leaving $n2 non-negative
+	$n1 = ( $n1 & 0xFFFFFFFF ) ^ ( $n2 & 0x80000000 );	# -2**31 <= $n1 < 2**32
+	$n2 = ( $n2 & 0x7FFFFFFF );				#  0	 <= $n2 < 2**31
 
 	return $n1 < $n2 ? ( $n1 > ( $n2 - 0x80000000 ) ) : ( $n2 < ( $n1 - 0x80000000 ) );
 }
@@ -556,6 +534,8 @@ sub _time2string {			## format time specification string
 	return sprintf '%d%02d%02d%02d%02d%02d', $yy + 1900, $mm + 1, @dhms;
 }
 
+########################################
+
 
 1;
 __END__
@@ -563,18 +543,19 @@ __END__
 
 =head1 SYNOPSIS
 
-    use Net::DNS;
-    $rr = Net::DNS::RR->new('name SIG typecovered algorithm labels
+	use Net::DNS;
+	$rr = Net::DNS::RR->new('name SIG typecovered algorithm labels
 				orgttl sigexpiration siginception
 				keytag signame signature');
 
-    use Net::DNS::SEC;
-    $sigrr = Net::DNS::RR::SIG->create( $string, $keypath,
-					sigval => 10	# minutes
-					);
+	use Net::DNS::SEC;
+	$sigrr = Net::DNS::RR::SIG->create(
+				$string, $keypath,
+				sigval => 10	# minutes
+				);
 
-    $sigrr->verify( $string, $keyrr ) || die $sigrr->vrfyerrstr;
-    $sigrr->verify( $packet, $keyrr ) || die $sigrr->vrfyerrstr;
+	$sigrr->verify( $string, $keyrr ) || die $sigrr->vrfyerrstr;
+	$sigrr->verify( $packet, $keyrr ) || die $sigrr->vrfyerrstr;
 
 =head1 DESCRIPTION
 
@@ -599,7 +580,7 @@ other unpredictable behaviour.
 
 =head2 algorithm
 
-    $algorithm = $rr->algorithm;
+	$algorithm = $rr->algorithm;
 
 The algorithm number field identifies the cryptographic algorithm
 used to create the signature.
@@ -611,11 +592,11 @@ to perform mnemonic and numeric code translation.
 
 =head2 sigex sigin sigval
 
-    $expiration = $rr->sigexpiration;
-    $expiration = $rr->sigexpiration( $value );
+	$expiration = $rr->sigexpiration;
+	$expiration = $rr->sigexpiration( $value );
 
-    $inception = $rr->siginception;
-    $inception = $rr->siginception( $value );
+	$inception = $rr->siginception;
+	$inception = $rr->siginception( $value );
 
 The signature expiration and inception fields specify a validity
 time interval for the signature.
@@ -628,16 +609,16 @@ numerical Perl time() value.
 
 =head2 keytag
 
-    $keytag = $rr->keytag;
-    $rr->keytag( $keytag );
+	$keytag = $rr->keytag;
+	$rr->keytag( $keytag );
 
 The keytag field contains the key tag value of the KEY RR that
 validates this signature.
 
 =head2 signame
 
-    $signame = $rr->signame;
-    $rr->signame( $signame );
+	$signame = $rr->signame;
+	$rr->signame( $signame );
 
 The signer name field value identifies the owner name of the KEY
 RR that a validator is supposed to use to validate this signature.
@@ -646,16 +627,16 @@ RR that a validator is supposed to use to validate this signature.
 
 =head2 sig
 
-    $sig = $rr->sig;
-    $rr->sig( $sig );
+	$sig = $rr->sig;
+	$rr->sig( $sig );
 
 The Signature field contains the cryptographic signature that covers
 the SIG RDATA (excluding the Signature field) and the subject data.
 
 =head2 sigbin
 
-    $sigbin = $rr->sigbin;
-    $rr->sigbin( $sigbin );
+	$sigbin = $rr->sigbin;
+	$rr->sigbin( $sigbin );
 
 Binary representation of the cryptographic signature.
 
@@ -663,23 +644,24 @@ Binary representation of the cryptographic signature.
 
 Create a signature over scalar data.
 
-    use Net::DNS::SEC;
+	use Net::DNS::SEC;
 
-    $keypath = '/home/olaf/keys/Kbla.foo.+001+60114.private';
+	$keypath = '/home/olaf/keys/Kbla.foo.+001+60114.private';
 
-    $sigrr = Net::DNS::RR::SIG->create( $data, $keypath );
+	$sigrr = Net::DNS::RR::SIG->create( $data, $keypath );
 
-    $sigrr = Net::DNS::RR::SIG->create( $data, $keypath,
-					sigval => 10
-					);
-    $sigrr->print;
+	$sigrr = Net::DNS::RR::SIG->create(
+				$data, $keypath,
+				sigval => 10
+				);
+	$sigrr->print;
 
 
-    # Alternatively use Net::DNS::SEC::Private 
+	# Alternatively use Net::DNS::SEC::Private 
 
-    $private = Net::DNS::SEC::Private->new($keypath);
+	$private = Net::DNS::SEC::Private->new($keypath);
 
-    $sigrr= Net::DNS::RR::SIG->create( $data, $private );
+	$sigrr= Net::DNS::RR::SIG->create( $data, $private );
 
 
 create() is an alternative constructor for a SIG RR object.  
@@ -696,8 +678,8 @@ that comes with the ISC BIND distribution.
 The optional remaining arguments consist of ( name => value ) pairs
 as follows:
 
-	sigin  => 20191201010101,	# signature inception
-	sigex  => 20191201011101,	# signature expiration
+	sigin  => 20251201010101,	# signature inception
+	sigex  => 20251201011101,	# signature expiration
 	sigval => 10,			# validity window (minutes)
 
 The sigin and sigex values may be specified as Perl time values or as
@@ -709,20 +691,10 @@ The sigval argument specifies the signature validity window in minutes
 
 By default the signature is valid for 10 minutes.
 
-=over 4
-
-=item *
-
-Do not change the name of the private key file.
-The create method uses the filename as generated by dnssec-keygen
-to determine the keyowner, algorithm, and the keyid (keytag).
-
-=back
-
 =head2 verify
 
-    $verify = $sigrr->verify( $data, $keyrr );
-    $verify = $sigrr->verify( $data, [$keyrr, $keyrr2, $keyrr3] );
+	$verify = $sigrr->verify( $data, $keyrr );
+	$verify = $sigrr->verify( $data, [$keyrr, $keyrr2, $keyrr3] );
 
 The verify() method performs SIG0 verification of the specified data
 against the signature contained in the $sigrr object itself using
@@ -731,7 +703,7 @@ the public key in $keyrr.
 If a reference to a Net::DNS::Packet is supplied, the method performs
 a SIG0 verification on the packet data.
 
-The second argument can either be a Net::DNS::RR::KEYRR object or a
+The second argument can either be a Net::DNS::RR::KEY object or a
 reference to an array of such objects. Verification will return
 successful as soon as one of the keys in the array leads to positive
 validation.
@@ -740,10 +712,26 @@ Returns false on error and sets $sig->vrfyerrstr
 
 =head2 vrfyerrstr
 
-    $sig0 = $packet->sigrr || die 'not signed';
-    print $sig0->vrfyerrstr unless $sig0->verify( $packet, $keyrr );
+	$sig0 = $packet->sigrr || die 'not signed';
+	print $sig0->vrfyerrstr unless $sig0->verify( $packet, $keyrr );
 
-    $sigrr->verify( $packet, $keyrr ) || die $sigrr->vrfyerrstr;
+	$sigrr->verify( $packet, $keyrr ) || die $sigrr->vrfyerrstr;
+
+=head1 KEY GENERATION
+
+Private key files and corresponding public DNSKEY records
+are most conveniently generated using dnssec-keygen,
+a program that comes with the ISC BIND distribution.
+
+	dnssec-keygen -a 10 -b 2048 rsa.example.
+
+	dnssec-keygen -a 13 -f ksk  ecdsa.example.
+	dnssec-keygen -a 13	    ecdsa.example.
+
+Do not change the name of the private key file.
+The create method uses the filename as generated by dnssec-keygen
+to determine the keyowner, algorithm, and the keyid (keytag).
+
 
 =head1 REMARKS
 
@@ -763,6 +751,8 @@ Andy Vaskys (Network Associates Laboratories) supplied code for RSA.
 
 T.J. Mather provided support for the DSA algorithm.
 
+Dick Franks added support for elliptic curve and Edwards curve algorithms.
+
 
 =head1 COPYRIGHT
 
@@ -781,7 +771,7 @@ Package template (c)2009,2012 O.M.Kolkman and R.W.Franks.
 
 Permission to use, copy, modify, and distribute this software and its
 documentation for any purpose and without fee is hereby granted, provided
-that the above copyright notice appear in all copies and that both that
+that the original copyright notices appear in all copies and that both
 copyright notice and this permission notice appear in supporting
 documentation, and that the name of the author not be used in advertising
 or publicity pertaining to distribution of the software without specific
@@ -798,11 +788,16 @@ DEALINGS IN THE SOFTWARE.
 
 =head1 SEE ALSO
 
-L<perl>, L<Net::DNS>, L<Net::DNS::RR>, L<Net::DNS::SEC>,
-RFC4034, RFC3755, RFC3008, RFC2931, RFC2535
+L<perl> L<Net::DNS> L<Net::DNS::RR>
+L<Net::DNS::SEC>
+L<RFC2535(4)|https://iana.org/go/rfc2535#section-4>
+L<RFC2936|https://iana.org/go/rfc2936>
+L<RFC2931|https://iana.org/go/rfc2931>
+L<RFC3110|https://iana.org/go/rfc3110>
+L<RFC4034|https://iana.org/go/rfc4034>
 
-L<Algorithm Numbers|http://www.iana.org/assignments/dns-sec-alg-numbers>
+L<Algorithm Numbers|https://iana.org/assignments/dns-sec-alg-numbers>
 
-L<BIND 9 Administrator Reference Manual|http://www.bind9.net/manuals>
+L<BIND Administrator Reference Manual|https://bind9.readthedocs.io/en/latest/>
 
 =cut

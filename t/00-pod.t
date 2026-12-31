@@ -1,5 +1,5 @@
 #!/usr/bin/perl
-# $Id: 00-pod.t 1815 2020-10-14 21:55:18Z willem $	-*-perl-*-
+# $Id: 00-pod.t 2007 2025-02-08 16:45:23Z willem $	-*-perl-*-
 #
 
 use strict;
@@ -10,15 +10,15 @@ my %prerequisite = ( 'Test::Pod' => 1.45 );
 
 foreach my $package ( sort keys %prerequisite ) {
 	my @revision = grep {$_} $prerequisite{$package};
-	next if eval "use $package @revision; 1;";		## no critic
+	next if eval "use $package @revision; 1;";	## no critic
 	plan skip_all => "$package @revision not installed";
 	exit;
 }
 
 
-my @poddirs = qw( lib demo );
-my @allpods = all_pod_files(@poddirs);
-all_pod_files_ok( sort @allpods);
+my @poddirs = qw( . );
+my @allpods = grep !m#^[/.]*(blib/|[A-Z]+[-])#i, all_pod_files(@poddirs);
+all_pod_files_ok( sort @allpods );
 
 
 exit;
