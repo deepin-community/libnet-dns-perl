@@ -2,7 +2,7 @@ package Net::DNS::RR::LP;
 
 use strict;
 use warnings;
-our $VERSION = (qw$Id: LP.pm 1814 2020-10-14 21:49:16Z willem $)[2];
+our $VERSION = (qw$Id: LP.pm 2003 2025-01-21 12:06:06Z willem $)[2];
 
 use base qw(Net::DNS::RR);
 
@@ -17,8 +17,7 @@ use integer;
 
 
 sub _decode_rdata {			## decode rdata from wire-format octet string
-	my $self = shift;
-	my ( $data, $offset ) = @_;
+	my ( $self, $data, $offset ) = @_;
 
 	$self->{preference} = unpack( "\@$offset n", $$data );
 	$self->{target}	    = Net::DNS::DomainName->decode( $data, $offset + 2 );
@@ -43,26 +42,23 @@ sub _format_rdata {			## format rdata portion of RR string.
 
 
 sub _parse_rdata {			## populate RR from rdata in argument list
-	my $self = shift;
+	my ( $self, @argument ) = @_;
 
-	$self->preference(shift);
-	$self->target(shift);
+	for (qw(preference target)) { $self->$_( shift @argument ) }
 	return;
 }
 
 
 sub preference {
-	my $self = shift;
-
-	$self->{preference} = 0 + shift if scalar @_;
+	my ( $self, @value ) = @_;
+	for (@value) { $self->{preference} = 0 + $_ }
 	return $self->{preference} || 0;
 }
 
 
 sub target {
-	my $self = shift;
-
-	$self->{target} = Net::DNS::DomainName->new(shift) if scalar @_;
+	my ( $self, @value ) = @_;
+	for (@value) { $self->{target} = Net::DNS::DomainName->new($_) }
 	return $self->{target} ? $self->{target}->name : undef;
 }
 
@@ -86,15 +82,8 @@ __END__
 
 =head1 SYNOPSIS
 
-    use Net::DNS;
-    $rr = Net::DNS::RR->new('name IN LP preference FQDN');
-
-    $rr = Net::DNS::RR->new(
-	name	   => 'example.com',
-	type	   => 'LP',
-	preference => 10,
-	target	   => 'target.example.com.'
-	);
+	use Net::DNS;
+	$rr = Net::DNS::RR->new('name IN LP preference FQDN');
 
 =head1 DESCRIPTION
 
@@ -117,8 +106,8 @@ other unpredictable behaviour.
 
 =head2 preference
 
-    $preference = $rr->preference;
-    $rr->preference( $preference );
+	$preference = $rr->preference;
+	$rr->preference( $preference );
 
 A 16 bit unsigned integer in network byte order that indicates the
 relative preference for this LP record among other LP records
@@ -129,8 +118,8 @@ higher values.
 
 =head2 target
 
-    $target = $rr->target;
-    $rr->target( $target );
+	$target = $rr->target;
+	$rr->target( $target );
 
 The FQDN field contains the DNS target name that is used to
 reference L32 and/or L64 records.
@@ -149,7 +138,7 @@ Package template (c)2009,2012 O.M.Kolkman and R.W.Franks.
 
 Permission to use, copy, modify, and distribute this software and its
 documentation for any purpose and without fee is hereby granted, provided
-that the above copyright notice appear in all copies and that both that
+that the original copyright notices appear in all copies and that both
 copyright notice and this permission notice appear in supporting
 documentation, and that the name of the author not be used in advertising
 or publicity pertaining to distribution of the software without specific
@@ -166,6 +155,7 @@ DEALINGS IN THE SOFTWARE.
 
 =head1 SEE ALSO
 
-L<perl>, L<Net::DNS>, L<Net::DNS::RR>, RFC6742
+L<perl> L<Net::DNS> L<Net::DNS::RR>
+L<RFC6742|https://iana.org/go/rfc6742>
 
 =cut

@@ -1,37 +1,42 @@
 #
-# $Id: Makefile.PL 1814 2020-10-14 21:49:16Z willem $	-*-perl-*-
+# $Id: Makefile.PL 2007 2025-02-08 16:45:23Z willem $	-*-perl-*-
 #
 
-use 5.008008;
+use 5.008009;
 use strict;
 use warnings;
 use ExtUtils::MakeMaker;
-my $MM = $ExtUtils::MakeMaker::VERSION;
+
+my $distro = 'Net::DNS';
+my $module = join '/', 'lib', split /::/, "$distro.pm";
+my $author = ['Dick Franks', 'Olaf Kolkman', 'Michael Fuhr'];
+$author = join ', ', @$author if $ExtUtils::MakeMaker::VERSION < 6.58;
 
 
 # See perldoc ExtUtils::MakeMaker for details of how to influence
 # the contents of the Makefile that is written.
 
-my @author = ( 'Dick Franks', 'Olaf Kolkman', 'Michael Fuhr' );
-
 my %metadata = (
-	NAME		   => 'Net::DNS',
-	VERSION_FROM	   => 'lib/Net/DNS.pm',
-	ABSTRACT_FROM	   => 'lib/Net/DNS.pm',
-	AUTHOR		   => $MM < 6.58 ? "$author[0] et al" : [@author],
+	NAME		   => $distro,
+	VERSION_FROM	   => $module,
+	ABSTRACT_FROM	   => $module,
+	AUTHOR		   => $author,
 	LICENSE		   => 'mit',
-	MIN_PERL_VERSION   => '5.008008',
+	MIN_PERL_VERSION   => 5.008009,
 	CONFIGURE_REQUIRES => {
-		'ExtUtils::MakeMaker' => 6.66,
+		'Config'	      => 0,
+		'ExtUtils::MakeMaker' => 6.48,
 		'Getopt::Long'	      => 2.43,
-		'IO::File'	      => 1.08,
+		'IO::File'	      => 1.14,
 		'IO::Socket::IP'      => 0.38,
 		},
 	TEST_REQUIRES => {
-		'File::Find'	=> 1.05,
-		'File::Spec'	=> 0.86,
-		'Test::Builder' => 0,
-		'Test::More'	=> 0,
+		'ExtUtils::MakeMaker' => 0,
+		'File::Find'	      => 1.13,
+		'File::Spec'	      => 3.29,
+		'IO::File'	      => 1.14,
+		'Test::Builder'	      => 0.80,
+		'Test::More'	      => 0.80,
 		} );
 
 
@@ -48,25 +53,32 @@ my $platform = $platform{$^O} || {};
 my %prerequisite = (
 	'Carp'		 => 1.10,
 	'Digest::HMAC'	 => 1.03,
-	'Digest::MD5'	 => 2.13,
+	'Digest::MD5'	 => 2.37,
 	'Digest::SHA'	 => 5.23,
 	'Encode'	 => 2.26,
-	'Exporter'	 => 5.56,
-	'File::Spec'	 => 0.86,
-	'IO::File'	 => 1.08,
-	'IO::Select'	 => 1.14,
-	'IO::Socket'	 => 1.26,
+	'Exporter'	 => 5.63,
+	'File::Spec'	 => 3.29,
+	'IO::File'	 => 1.14,
+	'IO::Select'	 => 1.17,
+	'IO::Socket'	 => 1.30,
 	'IO::Socket::IP' => 0.38,
-	'MIME::Base64'	 => 2.13,
+	'MIME::Base64'	 => 3.07,
 	'PerlIO'	 => 1.05,
-	'Scalar::Util'	 => 1.25,
+	'Scalar::Util'	 => 1.19,
+	'Socket'	 => 1.81,
 	'Time::Local'	 => 1.19,
+	'base'		 => 2.13,
+	'constant'	 => 1.17,
+	'integer'	 => 1.00,
+	'overload'	 => 1.06,
+	'strict'	 => 1.03,
+	'warnings'	 => 1.0501,
 	%$platform
 	);
 
 
 my %optional = (
-	'Digest::BubbleBabble' => 0.01,
+	'Digest::BubbleBabble' => 0.02,
 	'Net::LibIDN2'	       => 1.00,
 	);
 
@@ -91,7 +103,6 @@ my $online_tests = 2;			##  2 = non-fatal, 1 = on, 0 = off  ##
 
 my @options = (
 	'online-tests!'		 => \$online_tests,
-	'noonline-tests'	 => sub { $online_tests = 0; },
 	'non-fatal-online-tests' => sub { $online_tests = 2; },
 	'IPv6-tests!'		 => \$IPv6_tests,
 	'help!'			 => \$help
@@ -135,7 +146,7 @@ EOT
 #
 # Enable tests if we have internet connection	(code lifted from LWP)
 #
-use constant USE_SOCKET_IP => defined eval 'use IO::Socket::IP 0.38; 1;';	## no critic
+use constant USE_SOCKET_IP => defined eval 'use IO::Socket::IP 0.38; 1;';    ## no critic
 require IO::Socket::INET unless USE_SOCKET_IP;
 
 if ($online_tests) {
@@ -206,22 +217,27 @@ WriteMakefile(				## Makefile & distribution metadata
 	clean	   => {FILES	  => "@debris"},
 	);
 
+exit;
+
 
 package MY;				## customise generated Makefile
 
-sub test {
-	return shift->SUPER::test() if $^O =~ /cygwin|MSWin/i;
-
-	return join '', shift->SUPER::test(), <<'END';
-# suppress parallel test execution
-FULLPERLRUN = HARNESS_OPTIONS=c $(FULLPERL)
+sub constants {
+	return join "\n", shift->SUPER::constants(), <<'END' if $^O =~ /MSWin/i;
+#	include test directory
+TEST_DIR = t
+FULLPERLRUN = $(FULLPERL) "-I$(TEST_DIR)"
+END
+	return join "\n", shift->SUPER::constants(), <<'END';
+#	suppress parallel test execution	include test directory
+TEST_DIR = t
+FULLPERLRUN = HARNESS_OPTIONS=j1:c $(FULLPERL) "-I$(TEST_DIR)"
 END
 }
 
 
 sub dist {
-	return join '', shift->SUPER::dist(), <<'END';
-
+	return join "\n", shift->SUPER::dist(), <<'END';
 # $(PERM_RWX) raises security issues downstream
 PREOP = $(CHMOD) $(PERM_RW) $(DISTVNAME)$(DFSEP)contrib$(DFSEP)* $(DISTVNAME)$(DFSEP)demo$(DFSEP)*
 END
@@ -238,9 +254,10 @@ sub install {
 		s|([/])[/]+|$1|g;				# remove gratuitous //s
 	}
 
-	my @version = ( 'version', eval { require Net::DNS; $Net::DNS::VERSION; } );
+	eval "require $distro";		## no critic
+	my @version = ( 'version', eval { $distro->VERSION } );
 
-	my $nameregex = '\W+Net\W+DNS.pm$';
+	my $nameregex = join '\W+', '', split /::/, "$distro.pm\$";
 	my @installed = grep { $_ && m/$nameregex/io } values %INC;
 	my %occluded;
 
@@ -261,12 +278,12 @@ sub install {
 	my $message;
 	warn $message = <<"AMEN";
 ##
-##	The install location for this version of Net::DNS differs
+##	The install location for this version of $distro differs
 ##	from the existing @version in your perl library at
 ##	@installed
 ##
 ##	The installation would be rendered ineffective because the
-##	installed version occurs in the library search path before
+##	existing @version occurs in the library search path before
 ##	$install_site
 ##
 ##	The generated Makefile supports build and test only.
@@ -275,13 +292,10 @@ AMEN
 	my $echo = '	$(NOECHO) $(ECHO) "##"';
 	$message =~ s/##/$echo/eg;
 
-	return join '', <<'END', $message;
+	return join '', <<"END";
 install :
-	$(NOECHO) $(ECHO) "##	Makefile supports build and test only"
-	$(NOECHO) $(ECHO) "##	(see message from Makefile.PL)"
-	$(NOECHO) $(FALSE)
-
-test :: $(TEST_TYPE)
+	$message
+	\$(NOECHO) \$(FALSE)
 END
 }
 
@@ -290,8 +304,7 @@ sub postamble {
 	return <<'END';
 test_cover :
 	cover -delete
-	HARNESS_PERL_SWITCHES=-MDevel::Cover $(MAKE) test
-	cover -summary
+	cover -test
 END
 }
 

@@ -2,7 +2,7 @@ package Net::DNS::RR::AAAA;
 
 use strict;
 use warnings;
-our $VERSION = (qw$Id: AAAA.pm 1814 2020-10-14 21:49:16Z willem $)[2];
+our $VERSION = (qw$Id: AAAA.pm 2003 2025-01-21 12:06:06Z willem $)[2];
 
 use base qw(Net::DNS::RR);
 
@@ -17,8 +17,7 @@ use integer;
 
 
 sub _decode_rdata {			## decode rdata from wire-format octet string
-	my $self = shift;
-	my ( $data, $offset ) = @_;
+	my ( $self, $data, $offset ) = @_;
 
 	$self->{address} = unpack "\@$offset a16", $$data;
 	return;
@@ -40,9 +39,9 @@ sub _format_rdata {			## format rdata portion of RR string.
 
 
 sub _parse_rdata {			## populate RR from rdata in argument list
-	my $self = shift;
+	my ( $self, @argument ) = @_;
 
-	$self->address(shift);
+	$self->address(@argument);
 	return;
 }
 
@@ -64,11 +63,10 @@ sub address_short {
 
 
 sub address {
-	my $self = shift;
+	my ( $self, $addr ) = @_;
 
-	return address_long($self) unless scalar @_;
+	return address_long($self) unless defined $addr;
 
-	my $addr  = shift;
 	my @parse = split /:/, "0$addr";
 
 	if ( (@parse)[$#parse] =~ /\./ ) {			# embedded IPv4
@@ -90,14 +88,14 @@ __END__
 
 =head1 SYNOPSIS
 
-    use Net::DNS;
-    $rr = Net::DNS::RR->new('name IN AAAA address');
+	use Net::DNS;
+	$rr = Net::DNS::RR->new('name IN AAAA address');
 
-    $rr = Net::DNS::RR->new(
-	name	=> 'example.com',
-	type	=> 'AAAA',
-	address => '2001:DB8::8:800:200C:417A'
-	);
+	$rr = Net::DNS::RR->new(
+			name	=> 'example.com',
+			type	=> 'AAAA',
+			address => '2001:DB8::8:800:200C:417A'
+			);
 
 =head1 DESCRIPTION
 
@@ -115,21 +113,21 @@ other unpredictable behaviour.
 
 =head2 address
 
-    $IPv6_address = $rr->address;
+	$IPv6_address = $rr->address;
 
 Returns the text representation of the IPv6 address.
 
 
 =head2 address_long
 
-    $IPv6_address = $rr->address_long;
+	$IPv6_address = $rr->address_long;
 
 Returns the text representation specified in RFC3513, 2.2(1).
 
 
 =head2 address_short
 
-    $IPv6_address = $rr->address_short;
+	$IPv6_address = $rr->address_short;
 
 Returns the textual form of address recommended by RFC5952.
 
@@ -151,7 +149,7 @@ Package template (c)2009,2012 O.M.Kolkman and R.W.Franks.
 
 Permission to use, copy, modify, and distribute this software and its
 documentation for any purpose and without fee is hereby granted, provided
-that the above copyright notice appear in all copies and that both that
+that the original copyright notices appear in all copies and that both
 copyright notice and this permission notice appear in supporting
 documentation, and that the name of the author not be used in advertising
 or publicity pertaining to distribution of the software without specific
@@ -168,6 +166,7 @@ DEALINGS IN THE SOFTWARE.
 
 =head1 SEE ALSO
 
-L<perl>, L<Net::DNS>, L<Net::DNS::RR>, RFC3596, RFC3513, RFC5952
+L<perl> L<Net::DNS> L<Net::DNS::RR>
+L<RFC3596|https://iana.org/go/rfc3596>
 
 =cut

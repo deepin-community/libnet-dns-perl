@@ -2,7 +2,7 @@ package Net::DNS::Resolver::MSWin32;
 
 use strict;
 use warnings;
-our $VERSION = (qw$Id: MSWin32.pm 1812 2020-10-07 18:09:53Z willem $)[2];
+our $VERSION = (qw$Id: MSWin32.pm 2002 2025-01-07 09:57:46Z willem $)[2];
 
 
 =head1 NAME
@@ -12,11 +12,10 @@ Net::DNS::Resolver::MSWin32 - MS Windows resolver class
 =cut
 
 
-use base qw(Net::DNS::Resolver::Base);
 use Carp;
 
 use constant WINHLP => defined eval 'require Win32::IPHelper';	## no critic
-use constant WINREG => defined eval 'use Win32::TieRegistry qw(KEY_READ REG_DWORD); 1';	## no critic
+use constant WINREG => defined eval 'use Win32::TieRegistry qw(KEY_READ REG_DWORD); 1';	   ## no critic
 
 our $Registry;
 
@@ -38,7 +37,7 @@ sub _init {
 
 
 	my @nameservers = map { $_->{IpAddress} } @{$FIXED_INFO->{DnsServersList}};
-	$defaults->nameservers(@nameservers);
+	$defaults->nameservers( grep {$_} @nameservers );
 
 	my $devolution = 0;
 	my $domainname = $FIXED_INFO->{DomainName} || '';
@@ -51,11 +50,11 @@ sub _init {
 
 		my @root = qw(HKEY_LOCAL_MACHINE SYSTEM CurrentControlSet Services);
 
-		my $leaf = join '\\', @root, qw(Tcpip Parameters);
+		my $leaf      = join '\\', @root, qw(Tcpip Parameters);
 		my $reg_tcpip = $Registry->Open( $leaf, {Access => KEY_READ} );
 
 		unless ( defined $reg_tcpip ) {			# Didn't work, Win95/98/Me?
-			$leaf = join '\\', @root, qw(VxD MSTCP);
+			$leaf	   = join '\\', @root, qw(VxD MSTCP);
 			$reg_tcpip = $Registry->Open( $leaf, {Access => KEY_READ} );
 		}
 
@@ -99,7 +98,7 @@ __END__
 
 =head1 SYNOPSIS
 
-    use Net::DNS::Resolver;
+	use Net::DNS::Resolver;
 
 =head1 DESCRIPTION
 
@@ -120,7 +119,7 @@ All rights reserved.
 
 Permission to use, copy, modify, and distribute this software and its
 documentation for any purpose and without fee is hereby granted, provided
-that the above copyright notice appear in all copies and that both that
+that the original copyright notices appear in all copies and that both
 copyright notice and this permission notice appear in supporting
 documentation, and that the name of the author not be used in advertising
 or publicity pertaining to distribution of the software without specific

@@ -3,7 +3,7 @@ package Net::DNS::Question;
 use strict;
 use warnings;
 
-our $VERSION = (qw$Id: Question.pm 1812 2020-10-07 18:09:53Z willem $)[2];
+our $VERSION = (qw$Id: Question.pm 2002 2025-01-07 09:57:46Z willem $)[2];
 
 
 =head1 NAME
@@ -12,9 +12,9 @@ Net::DNS::Question - DNS question record
 
 =head1 SYNOPSIS
 
-    use Net::DNS::Question;
+	use Net::DNS::Question;
 
-    $question = Net::DNS::Question->new('example.com', 'AAAA', 'IN');
+	$question = Net::DNS::Question->new('example.com', 'AAAA', 'IN');
 
 =head1 DESCRIPTION
 
@@ -36,12 +36,12 @@ use Net::DNS::DomainName;
 
 =head2 new
 
-    $question = Net::DNS::Question->new('example.com', 'AAAA', 'IN');
-    $question = Net::DNS::Question->new('example.com', 'A', 'IN');
-    $question = Net::DNS::Question->new('example.com');
+	$question = Net::DNS::Question->new('example.com', 'AAAA', 'IN');
+	$question = Net::DNS::Question->new('example.com', 'A', 'IN');
+	$question = Net::DNS::Question->new('example.com');
 
-    $question = Net::DNS::Question->new('2001::DB8::dead:beef', 'PTR', 'IN');
-    $question = Net::DNS::Question->new('2001::DB8::dead:beef');
+	$question = Net::DNS::Question->new('2001::DB8::dead:beef', 'PTR', 'IN');
+	$question = Net::DNS::Question->new('2001::DB8::dead:beef');
 
 Creates a question object from the domain, type, and class passed as
 arguments. One or both type and class arguments may be omitted and
@@ -86,9 +86,9 @@ sub new {
 
 =head2 decode
 
-    $question = Net::DNS::Question->decode(\$data, $offset);
+	$question = Net::DNS::Question->decode(\$data, $offset);
 
-    ($question, $offset) = Net::DNS::Question->decode(\$data, $offset);
+	($question, $offset) = Net::DNS::Question->decode(\$data, $offset);
 
 Decodes the question record at the specified location within a DNS
 wire-format packet.  The first argument is a reference to the buffer
@@ -106,10 +106,11 @@ An exception is raised if the object cannot be created
 use constant QFIXEDSZ => length pack 'n2', (0) x 2;
 
 sub decode {
-	my $self = bless {}, shift;
-	my ( $data, $offset ) = @_;
+	my ( $class, @argument ) = @_;
+	my ( $data,  $offset )	 = @argument;
+	my $self = bless {}, $class;
 
-	( $self->{qname}, $offset ) = Net::DNS::DomainName1035->decode(@_);
+	( $self->{qname}, $offset ) = Net::DNS::DomainName1035->decode(@argument);
 
 	my $next = $offset + QFIXEDSZ;
 	die 'corrupt wire-format data' if length $$data < $next;
@@ -121,7 +122,7 @@ sub decode {
 
 =head2 encode
 
-    $data = $question->encode( $offset, $hash );
+	$data = $question->encode( $offset, $hash );
 
 Returns the Net::DNS::Question in binary format suitable for
 inclusion in a DNS packet buffer.
@@ -133,15 +134,14 @@ table used to index compressed names within the packet.
 =cut
 
 sub encode {
-	my $self = shift;
-
-	return pack 'a* n2', $self->{qname}->encode(@_), @{$self}{qw(qtype qclass)};
+	my ( $self, @opaque ) = @_;
+	return pack 'a* n2', $self->{qname}->encode(@opaque), @{$self}{qw(qtype qclass)};
 }
 
 
 =head2 string
 
-    print "string = ", $question->string, "\n";
+	print "string = ", $question->string, "\n";
 
 Returns a string representation of the question record.
 
@@ -149,14 +149,13 @@ Returns a string representation of the question record.
 
 sub string {
 	my $self = shift;
-
 	return join "\t", $self->{qname}->string, $self->qclass, $self->qtype;
 }
 
 
 =head2 print
 
-    $object->print;
+	$object->print;
 
 Prints the record to the standard output.  Calls the string() method
 to get the string representation.
@@ -171,7 +170,7 @@ sub print {
 
 =head2 name
 
-    $name = $question->name;
+	$name = $question->name;
 
 Internationalised domain name corresponding to the qname attribute.
 
@@ -182,25 +181,24 @@ further queries.
 When required to communicate with humans, the 'proper' domain name
 should be extracted from a query or reply packet.
 
-    $query = Net::DNS::Packet->new( $example, 'SOA' );
-    $reply = $resolver->send($query) or die;
-    ($question) = $reply->question;
-    $name = $question->name;
+	$query = Net::DNS::Packet->new( $example, 'SOA' );
+	$reply = $resolver->send($query) or die;
+	($question) = $reply->question;
+	$name = $question->name;
 
 =cut
 
 sub name {
-	my $self = shift;
-
-	croak 'immutable object: argument invalid' if scalar @_;
+	my ( $self, @argument ) = @_;
+	for (@argument) { croak 'immutable object: argument invalid' }
 	return $self->{qname}->xname;
 }
 
 
 =head2 qname, zname
 
-    $qname = $question->qname;
-    $zname = $question->zname;
+	$qname = $question->qname;
+	$zname = $question->zname;
 
 Fully qualified domain name in the form required for a query
 transmitted to a nameserver.  In dynamic update packets, this
@@ -209,9 +207,8 @@ attribute is known as zname() and refers to the zone name.
 =cut
 
 sub qname {
-	my $self = shift;
-
-	croak 'immutable object: argument invalid' if scalar @_;
+	my ( $self, @argument ) = @_;
+	for (@argument) { croak 'immutable object: argument invalid' }
 	return $self->{qname}->name;
 }
 
@@ -220,9 +217,9 @@ sub zname { return &qname; }
 
 =head2 qtype, ztype, type
 
-    $qtype = $question->type;
-    $qtype = $question->qtype;
-    $ztype = $question->ztype;
+	$qtype = $question->type;
+	$qtype = $question->qtype;
+	$ztype = $question->ztype;
 
 Returns the question type attribute.  In dynamic update packets,
 this attribute is known as ztype() and refers to the zone type.
@@ -230,9 +227,8 @@ this attribute is known as ztype() and refers to the zone type.
 =cut
 
 sub type {
-	my $self = shift;
-
-	croak 'immutable object: argument invalid' if scalar @_;
+	my ( $self, @argument ) = @_;
+	for (@argument) { croak 'immutable object: argument invalid' }
 	return typebyval( $self->{qtype} );
 }
 
@@ -242,9 +238,9 @@ sub ztype { return &type; }
 
 =head2 qclass, zclass, class
 
-    $qclass = $question->class;
-    $qclass = $question->qclass;
-    $zclass = $question->zclass;
+	$qclass = $question->class;
+	$qclass = $question->qclass;
+	$zclass = $question->zclass;
 
 Returns the question class attribute.  In dynamic update packets,
 this attribute is known as zclass() and refers to the zone class.
@@ -252,9 +248,8 @@ this attribute is known as zclass() and refers to the zone class.
 =cut
 
 sub class {
-	my $self = shift;
-
-	croak 'immutable object: argument invalid' if scalar @_;
+	my ( $self, @argument ) = @_;
+	for (@argument) { croak 'immutable object: argument invalid' }
 	return classbyval( $self->{qclass} );
 }
 
@@ -316,7 +311,7 @@ All rights reserved.
 
 Permission to use, copy, modify, and distribute this software and its
 documentation for any purpose and without fee is hereby granted, provided
-that the above copyright notice appear in all copies and that both that
+that the original copyright notices appear in all copies and that both
 copyright notice and this permission notice appear in supporting
 documentation, and that the name of the author not be used in advertising
 or publicity pertaining to distribution of the software without specific
@@ -333,8 +328,8 @@ DEALINGS IN THE SOFTWARE.
 
 =head1 SEE ALSO
 
-L<perl>, L<Net::DNS>, L<Net::DNS::DomainName>, L<Net::DNS::Packet>,
-RFC 1035 Section 4.1.2
+L<perl> L<Net::DNS> L<Net::DNS::DomainName> L<Net::DNS::Packet>
+L<RFC1035(4.1.2)|https://iana.org/go/rfc1035#section-4.1.2>
 
 =cut
 

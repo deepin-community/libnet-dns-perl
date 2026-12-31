@@ -1,15 +1,14 @@
 #!/usr/bin/perl
-# $Id: 03-header.t 1815 2020-10-14 21:55:18Z willem $
+# $Id: 03-header.t 1980 2024-06-02 10:16:33Z willem $
 #
 
 use strict;
 use warnings;
-use Test::More;
+use Test::More tests => 78;
+use TestToolkit;
 
 use Net::DNS::Packet;
 use Net::DNS::Parameters;
-
-plan tests => 72;
 
 
 my $packet = Net::DNS::Packet->new(qw(. NS IN));
@@ -17,10 +16,8 @@ my $header = $packet->header;
 ok( $header->isa('Net::DNS::Header'), 'packet->header object' );
 
 
-sub waggle {
-	my $object    = shift;
-	my $attribute = shift;
-	my @sequence  = @_;
+sub toggle {
+	my ( $object, $attribute, @sequence ) = @_;
 	for my $value (@sequence) {
 		my $change = $object->$attribute($value);
 		my $stored = $object->$attribute();
@@ -30,20 +27,18 @@ sub waggle {
 }
 
 
-my $newid = Net::DNS::Packet->new()->header->id;
-waggle( $header, 'id', $header->id, $newid, $header->id );
+is( $header->id, undef, 'packet header ID initially undefined' );
+toggle( $header, 'id', 123, 1234, 12345 );
 
-waggle( $header, 'opcode', qw(STATUS UPDATE QUERY) );
-waggle( $header, 'rcode',  qw(REFUSED FORMERR NOERROR) );
-
-waggle( $header, 'qr', 1, 0, 1, 0 );
-waggle( $header, 'aa', 1, 0, 1, 0 );
-waggle( $header, 'tc', 1, 0, 1, 0 );
-waggle( $header, 'rd', 0, 1, 0, 1 );
-waggle( $header, 'ra', 1, 0, 1, 0 );
-waggle( $header, 'ad', 1, 0, 1, 0 );
-waggle( $header, 'cd', 1, 0, 1, 0 );
-
+toggle( $header, 'opcode', qw(QUERY) );
+toggle( $header, 'rcode',  qw(REFUSED FORMERR NOERROR) );
+toggle( $header, 'qr',	   1, 0, 1, 0 );
+toggle( $header, 'aa',	   1, 0, 1, 0 );
+toggle( $header, 'tc',	   1, 0, 1, 0 );
+toggle( $header, 'rd',	   0, 1, 0, 1 );
+toggle( $header, 'ra',	   1, 0, 1, 0 );
+toggle( $header, 'ad',	   1, 0, 1, 0 );
+toggle( $header, 'cd',	   1, 0, 1, 0 );
 
 #
 #  Is $header->string remotely sane?
@@ -54,7 +49,7 @@ like( $header->string, '/ancount = 0/',	   'string() has ancount correct' );
 like( $header->string, '/nscount = 0/',	   'string() has nscount correct' );
 like( $header->string, '/arcount = 0/',	   'string() has arcount correct' );
 
-$header->opcode('UPDATE');
+toggle( $header, 'opcode', qw(UPDATE) );
 like( $header->string, '/opcode = UPDATE/', 'string() has UPDATE opcode' );
 like( $header->string, '/zocount = 1/',	    'string() has zocount correct' );
 like( $header->string, '/prcount = 0/',	    'string() has prcount correct' );
@@ -77,27 +72,19 @@ is( $header->upcount, $header->nscount, 'upcount value matches nscount' );
 is( $header->adcount, $header->arcount, 'adcount value matches arcount' );
 
 
-foreach my $method (qw(qdcount ancount nscount arcount)) {
-	local $Net::DNS::Header::warned;
-	local $SIG{__WARN__} = sub { die @_ };
-
-	eval { $header->$method(1) };
-	my ($warning) = split /\n/, "$@\n";
-	ok( $warning, "$method read-only:\t[$warning]" );
-
-	eval { $header->$method(1) };
-	my ($repeated) = split /\n/, "$@\n";
-	ok( !$repeated, "warning not repeated:\t[$repeated]" );
-}
-
-
-my $data = $packet->data;
+my $data = $packet->encode;
 
 my $packet2 = Net::DNS::Packet->new( \$data );
 
 my $string = $packet->header->string;
 
 is( $packet2->header->string, $string, 'encode/decode transparent' );
+
+
+my $dso = Net::DNS::Packet->new();
+toggle( $dso->header, 'opcode', qw(DSO) );
+toggle( $header, 'id', 0, 1, 0 );				# ID => DSO direction
+like( $dso->header->string, '/opcode = DSO/', 'string() has DSO opcode' );
 
 
 SKIP: {
@@ -107,19 +94,20 @@ SKIP: {
 
 	skip( 'EDNS header extensions not supported', 10 ) unless $edns->isa('Net::DNS::RR::OPT');
 
-	waggle( $header, 'do', 0, 1, 0, 1 );
-	waggle( $header, 'rcode', qw(BADVERS BADMODE BADNAME FORMERR NOERROR) );
+	toggle( $header, 'do',	  0, 1, 0, 1 );
+	toggle( $header, 'co',	  0, 1, 0, 1 );
+	toggle( $header, 'rcode', qw(BADVERS BADMODE BADNAME FORMERR NOERROR) );
 
 	my $packet = Net::DNS::Packet->new();			# empty EDNS size solicitation
 	my $udplim = 1280;
-	$packet->edns->size($udplim);
-	my $encoded = $packet->data;
+	$packet->edns->UDPsize($udplim);
+	my $encoded = $packet->encode;
 	my $decoded = Net::DNS::Packet->new( \$encoded );
-	is( $decoded->edns->size, $udplim, 'EDNS size request assembled correctly' );
+	is( $decoded->edns->UDPsize, $udplim, 'EDNS size request assembled correctly' );
 }
 
 
-eval {					## exercise printing functions
+eval {					## no critic		# exercise printing functions
 	require IO::File;
 	my $file   = "03-header.tmp";
 	my $handle = IO::File->new( $file, '>' ) || die "Could not open $file for writing";
@@ -128,6 +116,13 @@ eval {					## exercise printing functions
 	unlink($file);
 };
 
+
+exception( 'qdcount read-only', sub { $header->qdcount(0) } );
+exception( 'ancount read-only', sub { $header->ancount(0) } );
+exception( 'nscount read-only', sub { $header->nscount(0) } );
+exception( 'adcount read-only', sub { $header->adcount(0) } );
+
+noexception( 'warnings not repeated', sub { $header->qdcount(0) } );
 
 exit;
 

@@ -2,7 +2,7 @@ package Net::DNS::RR::L32;
 
 use strict;
 use warnings;
-our $VERSION = (qw$Id: L32.pm 1814 2020-10-14 21:49:16Z willem $)[2];
+our $VERSION = (qw$Id: L32.pm 2003 2025-01-21 12:06:06Z willem $)[2];
 
 use base qw(Net::DNS::RR);
 
@@ -17,8 +17,7 @@ use integer;
 
 
 sub _decode_rdata {			## decode rdata from wire-format octet string
-	my $self = shift;
-	my ( $data, $offset ) = @_;
+	my ( $self, $data, $offset ) = @_;
 
 	@{$self}{qw(preference locator32)} = unpack "\@$offset n a4", $$data;
 	return;
@@ -40,18 +39,16 @@ sub _format_rdata {			## format rdata portion of RR string.
 
 
 sub _parse_rdata {			## populate RR from rdata in argument list
-	my $self = shift;
+	my ( $self, @argument ) = @_;
 
-	$self->preference(shift);
-	$self->locator32(shift);
+	for (qw(preference locator32)) { $self->$_( shift @argument ) }
 	return;
 }
 
 
 sub preference {
-	my $self = shift;
-
-	$self->{preference} = 0 + shift if scalar @_;
+	my ( $self, @value ) = @_;
+	for (@value) { $self->{preference} = 0 + $_ }
 	return $self->{preference} || 0;
 }
 
@@ -81,15 +78,15 @@ __END__
 
 =head1 SYNOPSIS
 
-    use Net::DNS;
-    $rr = Net::DNS::RR->new('name IN L32 preference locator32');
+	use Net::DNS;
+	$rr = Net::DNS::RR->new('name IN L32 preference locator32');
 
-    $rr = Net::DNS::RR->new(
-	name	   => 'example.com',
-	type	   => 'L32',
-	preference => 10,
-	locator32  => '10.1.02.0'
-	);
+	$rr = Net::DNS::RR->new(
+			name	   => 'example.com',
+			type	   => 'L32',
+			preference => 10,
+			locator32  => '10.1.02.0'
+			);
 
 =head1 DESCRIPTION
 
@@ -110,8 +107,8 @@ other unpredictable behaviour.
 
 =head2 preference
 
-    $preference = $rr->preference;
-    $rr->preference( $preference );
+	$preference = $rr->preference;
+	$rr->preference( $preference );
 
 A 16 bit unsigned integer in network byte order that indicates the
 relative preference for this L32 record among other L32 records
@@ -120,7 +117,7 @@ higher values.
 
 =head2 locator32
 
-    $locator32 = $rr->locator32;
+ $locator32 = $rr->locator32;
 
 The Locator32 field is an unsigned 32-bit integer in network byte
 order that has the same syntax and semantics as a 32-bit IPv4
@@ -140,7 +137,7 @@ Package template (c)2009,2012 O.M.Kolkman and R.W.Franks.
 
 Permission to use, copy, modify, and distribute this software and its
 documentation for any purpose and without fee is hereby granted, provided
-that the above copyright notice appear in all copies and that both that
+that the original copyright notices appear in all copies and that both
 copyright notice and this permission notice appear in supporting
 documentation, and that the name of the author not be used in advertising
 or publicity pertaining to distribution of the software without specific
@@ -157,6 +154,7 @@ DEALINGS IN THE SOFTWARE.
 
 =head1 SEE ALSO
 
-L<perl>, L<Net::DNS>, L<Net::DNS::RR>, RFC6742
+L<perl> L<Net::DNS> L<Net::DNS::RR>
+L<RFC6742|https://iana.org/go/rfc6742>
 
 =cut

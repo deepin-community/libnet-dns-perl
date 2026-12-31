@@ -3,7 +3,7 @@ package Net::DNS::Domain;
 use strict;
 use warnings;
 
-our $VERSION = (qw$Id: Domain.pm 1841 2021-06-23 20:34:28Z willem $)[2];
+our $VERSION = (qw$Id: Domain.pm 2002 2025-01-07 09:57:46Z willem $)[2];
 
 
 =head1 NAME
@@ -12,10 +12,10 @@ Net::DNS::Domain - DNS domains
 
 =head1 SYNOPSIS
 
-    use Net::DNS::Domain;
+	use Net::DNS::Domain;
 
-    $domain = Net::DNS::Domain->new('example.com');
-    $name   = $domain->name;
+	$domain = Net::DNS::Domain->new('example.com');
+	$name   = $domain->name;
 
 =head1 DESCRIPTION
 
@@ -61,7 +61,7 @@ my $utf8  = UTF8  ? Encode::find_encoding('utf8')  : undef;	# Variables won't; c
 
 =head2 new
 
-    $object = Net::DNS::Domain->new('example.com');
+	$object = Net::DNS::Domain->new('example.com');
 
 Creates a domain object which represents the DNS domain specified
 by the character string argument. The argument consists of a
@@ -124,7 +124,8 @@ sub new {
 		}
 
 		s/\134([\060-\071]{3})/$unescape{$1}/eg;	# restore numeric escapes
-		s/\134(.)/$1/g;					# restore character escapes
+		s/\134([^\134])/$1/g;				# restore character escapes
+		s/\134(\134)/$1/g;				# restore escaped escapes
 		croak qq(label too long in "$s") if length > 63;
 	}
 
@@ -138,7 +139,7 @@ sub new {
 
 =head2 name
 
-    $name = $domain->name;
+	$name = $domain->name;
 
 Returns the domain name as a character string corresponding to the
 "common interpretation" to which RFC1034, 3.1, paragraph 9 alludes.
@@ -170,7 +171,7 @@ sub name {
 
 =head2 fqdn
 
-    @fqdn = $domain->fqdn;
+	$fqdn = $domain->fqdn;
 
 Returns a character string containing the fully qualified domain
 name, including the trailing dot.
@@ -179,13 +180,13 @@ name, including the trailing dot.
 
 sub fqdn {
 	my $name = &name;
-	return $name =~ /[.]$/ ? $name : $name . '.';		# append trailing dot
+	return $name =~ /[.]$/ ? $name : "$name.";		# append trailing dot
 }
 
 
 =head2 xname
 
-    $xname = $domain->xname;
+	$xname = $domain->xname;
 
 Interprets an extended name containing Unicode domain name labels
 encoded as Punycode A-labels.
@@ -215,7 +216,7 @@ sub xname {
 
 =head2 label
 
-    @label = $domain->label;
+	@label = $domain->label;
 
 Identifies the domain by means of a list of domain labels.
 
@@ -233,7 +234,7 @@ sub label {
 
 =head2 string
 
-    $string = $object->string;
+	$string = $object->string;
 
 Returns a character string containing the fully qualified domain
 name as it appears in a zone file.
@@ -243,17 +244,14 @@ represented by the appropriate escape sequence.
 
 =cut
 
-sub string {
-	my $name = &name;
-	return $name =~ /[.]$/ ? $name : $name . '.';		# append trailing dot
-}
+sub string { return &fqdn }
 
 
 =head2 origin
 
-    $create = Net::DNS::Domain->origin( $ORIGIN );
-    $result = &$create( sub{ Net::DNS::RR->new( 'mx MX 10 a' ); } );
-    $expect = Net::DNS::RR->new( "mx.$ORIGIN. MX 10 a.$ORIGIN." );
+	$create = Net::DNS::Domain->origin( $ORIGIN );
+	$result = &$create( sub{ Net::DNS::RR->new( 'mx MX 10 a' ); } );
+	$expect = Net::DNS::RR->new( "mx.$ORIGIN. MX 10 a.$ORIGIN." );
 
 Class method which returns a reference to a subroutine wrapper
 which executes a given constructor in a dynamically scoped context
@@ -265,7 +263,7 @@ my $placebo = sub { my $constructor = shift; &$constructor; };
 
 sub origin {
 	my ( $class, $name ) = @_;
-	my $domain = defined $name ? Net::DNS::Domain->new($name) : return $placebo;
+	my $domain = defined $name ? __PACKAGE__->new($name) : return $placebo;
 
 	return sub {						# closure w.r.t. $domain
 		my $constructor = shift;
@@ -376,7 +374,7 @@ All rights reserved.
 
 Permission to use, copy, modify, and distribute this software and its
 documentation for any purpose and without fee is hereby granted, provided
-that the above copyright notice appear in all copies and that both that
+that the original copyright notices appear in all copies and that both
 copyright notice and this permission notice appear in supporting
 documentation, and that the name of the author not be used in advertising
 or publicity pertaining to distribution of the software without specific
@@ -393,7 +391,10 @@ DEALINGS IN THE SOFTWARE.
 
 =head1 SEE ALSO
 
-L<perl>, L<Net::DNS>, L<Net::LibIDN2>, RFC1034, RFC1035, RFC5891, Unicode TR#16
+L<perl> L<Net::DNS> L<Net::LibIDN2>
+L<RFC1034|https://iana.org/go/rfc1034>
+L<RFC1035|https://iana.org/go/rfc1035>
+L<RFC5891|https://iana.org/go/rfc5891>
 
 =cut
 

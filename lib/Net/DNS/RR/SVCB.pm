@@ -2,7 +2,7 @@ package Net::DNS::RR::SVCB;
 
 use strict;
 use warnings;
-our $VERSION = (qw$Id: SVCB.pm 1845 2021-07-14 15:30:16Z willem $)[2];
+our $VERSION = (qw$Id: SVCB.pm 2043 2026-01-14 13:35:59Z willem $)[2];
 
 use base qw(Net::DNS::RR);
 
@@ -15,43 +15,42 @@ Net::DNS::RR::SVCB - DNS SVCB resource record
 
 use integer;
 
-use Carp;
-use MIME::Base64;
 use Net::DNS::DomainName;
 use Net::DNS::RR::A;
 use Net::DNS::RR::AAAA;
 use Net::DNS::Text;
+use MIME::Base64;
 
 
 my %keybyname = (
-	mandatory	  => 'key0',
-	alpn		  => 'key1',
-	'no-default-alpn' => 'key2',
-	port		  => 'key3',
-	ipv4hint	  => 'key4',
-	ech		  => 'key5',
-	ipv6hint	  => 'key6',
+	mandatory	       => 'key0',			# RFC9460(8)
+	alpn		       => 'key1',			# RFC9460(7.1)
+	'no-default-alpn'      => 'key2',			# RFC9460(7.1)
+	port		       => 'key3',			# RFC9460(7.2)
+	ipv4hint	       => 'key4',			# RFC9460(7.3)
+	ech		       => 'key5',			# RFC9460
+	ipv6hint	       => 'key6',			# RFC9460(7.3)
+	dohpath		       => 'key7',			# RFC9461
+	ohttp		       => 'key8',			# RFC9540(4)
+	'tls-supported-groups' => 'key9',
 	);
 
 
 sub _decode_rdata {			## decode rdata from wire-format octet string
-	my $self = shift;
-	my ( $data, $offset ) = @_;
+	my ( $self, $data, $offset ) = @_;
 
-	my $rdata = substr $$data, $offset, $self->{rdlength};
-	$self->{SvcPriority} = unpack( 'n', $rdata );
-
-	my $index;
-	( $self->{TargetName}, $index ) = Net::DNS::DomainName->decode( \$rdata, 2 );
+	my $limit = $self->{rdlength};
+	my $rdata = $self->{rdata} = substr $$data, $offset, $limit;
+	$self->{SvcPriority} = unpack 'n', $rdata;
+	( $self->{TargetName}, $offset ) = Net::DNS::DomainName->decode( \$rdata, 2 );
 
 	my $params = $self->{SvcParams} = [];
-	my $limit  = length($rdata) - 3;
-	while ( $index < $limit ) {
-		my ( $key, $size ) = unpack( "\@$index n2", $rdata );
-		push @$params, ( $key, substr $rdata, $index + 4, $size );
-		$index += ( $size + 4 );
+	while ( ( my $start = $offset + 4 ) <= $limit ) {
+		my ( $key, $size ) = unpack( "\@$offset n2", $rdata );
+		last if ( $offset = $start + $size ) > $limit;
+		push @$params, ( $key, substr $rdata, $start, $size );
 	}
-	die $self->type . ': corrupt RDATA' unless $index == length($rdata);
+	die $self->type . ': corrupt RDATA' unless $offset == $limit;
 	return;
 }
 
@@ -59,6 +58,7 @@ sub _decode_rdata {			## decode rdata from wire-format octet string
 sub _encode_rdata {			## encode rdata as wire-format octet string
 	my $self = shift;
 
+	return $self->{rdata} if $self->{rdata};
 	my @packed = pack 'n a*', $self->{SvcPriority}, $self->{TargetName}->encode;
 	my $params = $self->{SvcParams} || [];
 	my @params = @$params;
@@ -74,55 +74,59 @@ sub _encode_rdata {			## encode rdata as wire-format octet string
 sub _format_rdata {			## format rdata portion of RR string.
 	my $self = shift;
 
-	my $priority = $self->{SvcPriority};
-	my $params   = $self->{SvcParams} || [];
-	return ( $priority, $self->{TargetName}->string ) unless scalar @$params;
+	my @rdata = unpack 'H4', pack 'n', $self->{SvcPriority};
 
-	my @rdata  = unpack 'H4', pack 'n', $priority;
-	my $target = $self->{TargetName}->encode();
-	my $length = 2 + length $target;
-	my @target = split /(\S{32})/, unpack 'H*', $target;
-	push @rdata, $length > 18 ? "\t; $priority\n" : (), @target;
-	push @rdata, join '', "\t; ", $self->{TargetName}->string, "\n" if $length > 3;
+	my $encode = $self->{TargetName}->encode();
+	my $length = 2 + length $encode;
+	my @target = grep {length} split /(\S{32})/, unpack 'H*', $encode;
+	my $target = substr $self->{TargetName}->string, 0, 40;
+	push @rdata, join '', shift(@target), "\t; $target\n" unless $target eq '.';
+	push @rdata, @target;
 
+	my $params = $self->{SvcParams} || [];
 	my @params = @$params;
 	while (@params) {
 		my $key = shift @params;
 		my $val = shift @params;
-		push @rdata, "\n";
-		push @rdata, "; key$key=...\n" if $key > 15;
-		push @rdata, unpack 'H4H4', pack( 'n2', $key, length $val );
-		push @rdata, split /(\S{32})/, unpack 'H*', $val;
+		push @rdata, "\n", unpack 'H4H4', pack( 'n2', $key, length $val );
+		my @hex = grep {length} split /(\S{32})/, unpack 'H*', $val;
+		push @rdata, shift @hex if @hex;
+		push @rdata, "\t; key$key\n" unless $key < 16;
+		push @rdata, @hex;
 		$length += 4 + length $val;
+	}
+	if ( $self->{rdata} ) {
+		if ( my $corrupt = substr $self->{rdata}, $length ) {
+			my ( $hex, @hex ) = grep {length} split /(\S{32})/, unpack 'H*', $corrupt;
+			push @rdata, "\n$hex\t; corrupt RDATA\n", @hex;
+			$length += length $corrupt;
+		}
 	}
 	return ( "\\# $length", @rdata );
 }
 
 
 sub _parse_rdata {			## populate RR from rdata in argument list
-	my $self = shift;
+	my ( $self, @argument ) = @_;
 
-	$self->svcpriority(shift);
-	$self->targetname(shift);
+	$self->svcpriority( shift @argument );
+	$self->targetname( shift @argument );
 
-	local $SIG{__WARN__} = sub { die @_ };
-	while ( my $svcparam = shift ) {
-		for ($svcparam) {
-			my @value;
-			if (/^key\d+=(.*)$/i) {
-				push @value, length($1) ? $1 : shift;
-			} elsif (/=(.*)$/) {
-				local $_ = length($1) ? $1 : shift;
-				s/^(["'])(.*)\1$/$2/;		# strip paired quotes
-				s/\\,/\\044/g;			# disguise escaped comma
-				push @value, split /,/;
-			} else {
-				push @value, '' unless $keybyname{lc $_};    # empty keyNNN
-			}
-
-			s/[-]/_/g;				# extract identifier
-			m/^([^=]+)/;
-			$self->$1(@value);
+	while ( local $_ = shift @argument ) {
+		m/^([^=]+)(=?)(.*)$/;
+		my $key = $1;
+		my $val = length($3) ? $3 : $2 ? shift @argument : '';
+		if (/^key\d+/) {
+			$self->$key($val);
+		} else {
+			local $_ = $val;
+			die <<'RIP' if /\\092[,\\]/;
+SVCB:	Please use standard RFC1035 escapes
+	RFC9460 double-escape insanity not implemented
+RIP
+			s/^"([^"]*)"$/$1/s;			# strip enclosing quotes
+			s/\\,/\\044/g;				# disguise (RFC1035) escaped comma
+			$self->$key( split /,/ );
 		}
 	}
 	return;
@@ -132,19 +136,20 @@ sub _parse_rdata {			## populate RR from rdata in argument list
 sub _post_parse {			## parser post processing
 	my $self = shift;
 
-	my $params = $self->{SvcParams} || return;
-	my %params = @$params;
+	my $paramref = $self->{SvcParams} || [];
+	my %svcparam = scalar(@$paramref) ? @$paramref : return;
+
 	$self->key0(undef);					# ruse to force sorting of SvcParams
-	if ( defined $params{0} ) {
+	if ( defined $svcparam{0} ) {
 		my %unique;
-		foreach ( grep { !$unique{$_}++ } unpack 'n*', $params{0} ) {
-			croak( $self->type . qq[: unexpected "key0" in mandatory list] ) if $unique{0};
-			croak( $self->type . qq[: duplicate "key$_" in mandatory list] ) if --$unique{$_};
-			croak( $self->type . qq[: mandatory "key$_" not present] ) unless defined $params{$_};
+		foreach ( grep { !$unique{$_}++ } unpack 'n*', $svcparam{0} ) {
+			die( $self->type . qq[: unexpected "key0" in mandatory list] ) if $unique{0};
+			die( $self->type . qq[: duplicate "key$_" in mandatory list] ) if --$unique{$_};
+			die( $self->type . qq[: mandatory "key$_" not present] ) unless defined $svcparam{$_};
 		}
 		$self->mandatory( keys %unique );		# restore mandatory key list
 	}
-	croak( $self->type . qq[: expected alpn="..." not present] ) if defined( $params{2} ) and !$params{1};
+	die( $self->type . qq[: expected alpn="..." not present] ) if defined( $svcparam{2} ) && !$svcparam{1};
 	return;
 }
 
@@ -158,124 +163,167 @@ sub _defaults {				## specify RR attribute default values
 
 
 sub svcpriority {
-	my $self = shift;					# uncoverable pod
-
-	$self->{SvcPriority} = 0 + shift if scalar @_;
-	return $self->{SvcPriority} || 0;
+	my ( $self, @value ) = @_;				# uncoverable pod
+	for (@value) { $self->{SvcPriority} = 0 + $_ }
+	return $self->{SvcPriority};
 }
 
 
 sub targetname {
-	my $self = shift;					# uncoverable pod
-
-	$self->{TargetName} = Net::DNS::DomainName->new(shift) if scalar @_;
-
+	my ( $self, @value ) = @_;				# uncoverable pod
+	$self->{TargetName} = Net::DNS::DomainName->new(@value) if @value;
 	my $target = $self->{TargetName} ? $self->{TargetName}->name : return;
-	return $target unless $self->{SvcPriority};
-	return ( $target eq '.' ) ? $self->owner : $target;
+	return $target unless $target eq '.';
+	return $self->{SvcPriority} ? $self->owner : undef;
+}
+
+
+sub mandatory {				## mandatory=key1,port,...
+	my ( $self, @value ) = @_;
+	my @list = map { $keybyname{lc $_} || $_ } @value;
+	my @keys = map { /(\d+)$/ ? $1 : die( $self->type . qq[: unexpected "$_"] ) } @list;
+	return $self->_SvcParam( 0, _integer16( sort { $a <=> $b } @keys ) );
+}
+
+sub alpn {				## alpn=h3,h2,...
+	my ( $self, @value ) = @_;
+	return $self->_SvcParam( 1, _string(@value) );
+}
+
+sub no_default_alpn {			## no-default-alpn	(Boolean)
+	my ( $self, @value ) = @_;				# uncoverable pod
+	return $self->_SvcParam(2) if defined wantarray;
+	return $self->_SvcParam( 2, _boolean(@value) );
+}
+
+sub port {				## port=1234
+	my ( $self, @value ) = @_;
+	return $self->_SvcParam( 3, map { _integer16($_) } @value );
+}
+
+sub ipv4hint {				## ipv4hint=192.0.2.1,...
+	my ( $self, @value ) = @_;
+	return $self->_SvcParam( 4, _address4(@value) );
+}
+
+sub ech {				## ech=base64
+	my ( $self, @value ) = @_;
+	return $self->_SvcParam( 5, map { _base64($_) } @value );
+}
+
+sub ipv6hint {				## ipv6hint=2001:DB8::1,...
+	my ( $self, @value ) = @_;
+	return $self->_SvcParam( 6, _address6(@value) );
+}
+
+sub dohpath {				## dohpath=/dns-query{?dns}
+	my ( $self, @value ) = @_;				# uncoverable pod
+	return $self->_SvcParam( 7, map { substr _string($_), 1 } @value );
+}
+
+sub ohttp {				## ohttp
+	my ( $self, @value ) = @_;				# uncoverable pod
+	return $self->_SvcParam(8) if defined wantarray;
+	return $self->_SvcParam( 8, _boolean(@value) );
+}
+
+sub tls_supported_groups {		## tls_supported_groups=29,23
+	my ( $self, @value ) = @_;				# uncoverable pod
+	return $self->_SvcParam( 9, _integer16(@value) );
 }
 
 
 ########################################
 
 
-sub _presentation {			## render octet string(s) in presentation format
-	return () unless scalar @_;
-	my $raw = join '', @_;
-	my $txt = Net::DNS::Text->decode( \$raw, 0, length($raw) );
-	return map { s/ /\\032/g; s/,/\\044/g; $_ } $txt->string;
+sub _concatenate {			## concatenate octet string(s)
+	my @arg = @_;
+	return scalar(@arg) ? join( '', @arg ) : @arg;
 }
 
-sub _base64 {
-	return _presentation( map { MIME::Base64::decode($_) } @_ );
-}
-
-sub _integer16 {
-	return _presentation( map { pack( 'n', $_ ) } @_ );
-}
-
-sub _ipv4 {
-	return _presentation( map { Net::DNS::RR::A::address( {}, $_ ) } @_ );
-}
-
-sub _ipv6 {
-	return _presentation( map { Net::DNS::RR::AAAA::address( {}, $_ ) } @_ );
+sub _boolean {
+	my @arg = @_;
+	return '' unless scalar @arg;
+	return map { $_ ? '' : undef } @arg;
 }
 
 sub _string {
-	return _presentation( map { Net::DNS::Text->new($_)->encode() } @_ );
+	my @arg = @_;
+	my @val = map { split /,/ } @arg;
+	return _concatenate( map { Net::DNS::Text->new($_)->encode() } @val );
 }
 
-
-sub mandatory {				## mandatory=key1,port,...
-	my $self = shift;
-	my @list = map { $keybyname{lc $_} || $_ } map { split /,/ } @_;
-	my @keys = map { /(\d+)$/ ? $1 : croak( $self->type . qq[: unexpected "$_"] ) } @list;
-	return $self->key0( _integer16( sort { $a <=> $b } @keys ) );
+sub _base64 {
+	my @arg = @_;
+	return _concatenate( map { MIME::Base64::decode($_) } @arg );
 }
 
-sub alpn {				## alpn=h3,h2,...
-	my $self = shift;
-
-	###	tolerate unnecessary double-escape nonsense in draft-ietf-dnsop-svcb-https	###
-	my @sanitized = map { s/\\092,/\\044/g; s/\\092\\092/\\092/g; split /,/ } join ',', @_;
-	return $self->key1( scalar(@_) ? _string(@sanitized) : () );
+sub _integer16 {
+	my @arg = @_;
+	my @val = map { split /,/ } @arg;
+	return _concatenate( map { pack( 'n', $_ ) } @val );
 }
 
-sub no_default_alpn {			## no-default-alpn
-	my $self = shift;					# uncoverable pod
-	return $self->key2( ( defined(wantarray) ? @_ : '' ), @_ );
+sub _address4 {
+	my @arg = @_;
+	my @val = map { split /,/ } @arg;
+	return _concatenate( map { Net::DNS::RR::A::address( {}, $_ ) } @val );
 }
 
-sub port {				## port=1234
-	my $self = shift;
-	return $self->key3( map { _integer16($_) } @_ );
+sub _address6 {
+	my @arg = @_;
+	my @val = map { split /,/ } @arg;
+	return _concatenate( map { Net::DNS::RR::AAAA::address( {}, $_ ) } @val );
 }
 
-sub ipv4hint {				## ipv4hint=192.0.2.1,...
-	my $self = shift;
-	return $self->key4( _ipv4(@_) );
-}
-
-sub ech {				## ech=base64string
-	my $self = shift;
-	return $self->key5( map { _base64($_) } @_ );
-}
-
-sub ipv6hint {				## ipv6hint=2001:DB8::1,...
-	my $self = shift;
-	return $self->key6( _ipv6(@_) );
-}
-
-
-our $AUTOLOAD;
 
 sub AUTOLOAD {				## Dynamic constructor/accessor methods
-	my $self = shift;
+	my ( $self, @argument ) = @_;
 
-	my ($method) = reverse split /::/, $AUTOLOAD;
-
-	my $default = join '::', 'SUPER', $method;
-	return $self->$default(@_) unless $method =~ /^key[0]*(\d+)$/i;
-	my $key = $1;
-
-	my $params = $self->{SvcParams} || [];
-	my %params = @$params;
-
-	if ( scalar @_ ) {
-		my $arg = shift;				# keyNN($value);
-		delete $params{$key} unless defined $arg;
-		croak( $self->type . qq[: duplicate SvcParam "key$key"] ) if defined $params{$key};
-		$params{$key} = Net::DNS::Text->new("$arg")->raw if defined $arg;
-		$self->{SvcParams} = [map { ( $_, $params{$_} ) } sort { $a <=> $b } keys %params];
-		croak( $self->type . qq[: unexpected number of values for "key$key"] ) if scalar @_;
-	} else {
-		croak( $self->type . qq[: no value specified for "key$key"] ) unless defined wantarray;
+	our $AUTOLOAD;
+	my ($method)  = reverse split /::/, $AUTOLOAD;
+	my $canonical = lc($method);
+	$canonical =~ s/-/_/g;
+	if ( $self->can($canonical) ) {
+		no strict 'refs';	## no critic ProhibitNoStrict
+		*{$AUTOLOAD} = sub { shift->$canonical(@_) };
+		return $self->$canonical(@argument);
 	}
 
-	my $value = $params{$key};
-	return defined($value) ? _presentation($value) : $value;
+	my $super = "SUPER::$method";
+	return $self->$super(@argument) unless $method =~ /^key[0]*(\d+)$/i;
+	my $key = $1;
+
+	return $self->_SvcParam($key) unless @argument;
+	my $first = shift @argument;
+	my $value = defined $first ? Net::DNS::Text->new($first)->raw : $first;
+	return $self->_SvcParam( $key, $value, @argument );
 }
+
+
+sub _SvcParam {
+	my ( $self, $key, @argument ) = @_;
+
+	my $paramsref = $self->{SvcParams} || [];
+	my %svcparams = @$paramsref;
+
+	if ( scalar @argument ) {
+		my $arg = shift @argument;			# keyNN($value);
+		delete $svcparams{$key} unless defined $arg;
+		die( $self->type . qq[: duplicate SvcParam "key$key"] ) if defined $svcparams{$key};
+		die( $self->type . qq[: invalid SvcParam "key$key"] )	if $key > 65534;
+		die( $self->type . qq[: unexpected "key$key" value] )	if scalar @argument;
+		delete $self->{rdata};
+		$svcparams{$key} = $arg if defined $arg;
+		$self->{SvcParams} = [map { ( $_, $svcparams{$_} ) } sort { $a <=> $b } keys %svcparams];
+	} else {
+		die( $self->type . qq[: no value specified for "key$key"] ) unless defined wantarray;
+	}
+
+	return $svcparams{$key};
+}
+
+########################################
 
 
 1;
@@ -284,8 +332,8 @@ __END__
 
 =head1 SYNOPSIS
 
-    use Net::DNS;
-    $rr = Net::DNS::RR->new('name HTTPS SvcPriority TargetName alpn=h3,...');
+	use Net::DNS;
+	$rr = Net::DNS::RR->new('name SVCB  SvcPriority TargetName SvcParams');
 
 =head1 DESCRIPTION
 
@@ -306,17 +354,17 @@ other unpredictable behaviour.
 
 =head2 SvcPriority
 
-    $svcpriority = $rr->svcpriority;
-    $rr->svcpriority( $svcpriority );
+	$rr->SvcPriority( $svcpriority );
+	$svcpriority = $rr->SvcPriority;
 
-The priority of this record
-(relative to others, with lower values preferred). 
-A value of 0 indicates AliasMode.
+The priority of this record relative to others in the RRset,
+(lower values being preferred). 
+A value of 0 indicates AliasMode.')
 
 =head2 TargetName
 
-    $rr->targetname( $targetname );
-    $effecivetarget = $rr->targetname;
+	$rr->targetname( $targetname );
+	$effecivetarget = $rr->targetname;
 
 The domain name of either the alias target (for AliasMode)
 or the alternative endpoint (for ServiceMode).
@@ -329,33 +377,34 @@ owner name of this record must be used as the effective TargetName.
 
 =head2 mandatory, alpn, no-default-alpn, port, ipv4hint, ech, ipv6hint
 
-    $rr = Net::DNS::RR->new( 'svc.example. SVCB 1 svc.example. port=1234' );
+	$rr = Net::DNS::RR->new( 'svcb.example. SVCB 1 svcb.example. port=1234' );
 
-    $rr->port(1234);
-    $string = $rr->port();	# \004\210
-    $rr->key3($string);
+	$rr->port(1234);
+	$octets = $rr->port();	# 0x04 0xD2
+	$octets = $rr->key3();
 
-Constructor methods for mnemonic SvcParams defined in draft-ietf-dnsop-svcb-https.
-When invoked without arguments, the methods return the presentation format
-value for the underlying key.
+Constructor methods for mnemonic SvcParams prescribed by RFC9460.
+When invoked without arguments, the methods return the value
+of the underlying key as an uninterpreted octet string.
 The behaviour with undefined arguments is not specified.
 
 =head2 keyNN
 
-    $keynn = $rr->keyNN;
-    $rr->keyNN( $keynn );
-    $rr->keyNN( undef );
+	$keynn = $rr->keyNN;
+	$rr->keyNN( $keynn );
+	$rr->keyNN( undef );
 
 Generic constructor and accessor methods for SvcParams.
-The key index NN is a decimal integer in the range 0 .. 65534.
-The method argument and returned value are both presentation format strings.
+The key index NN is a decimal integer in the range 0 .. 65535.
+The method argument is a presentation format character string.
+The returned value is an uninterpreted octet string.
 The method returns the undefined value if the key is not present.
-The specified key will be deleted if the value is undefined.
+The specified key will be deleted if the argument is undefined.
 
 
 =head1 COPYRIGHT
 
-Copyright (c)2020-2021 Dick Franks. 
+Copyright (c)2020-2025 Dick Franks. 
 
 All rights reserved.
 
@@ -366,7 +415,7 @@ Package template (c)2009,2012 O.M.Kolkman and R.W.Franks.
 
 Permission to use, copy, modify, and distribute this software and its
 documentation for any purpose and without fee is hereby granted, provided
-that the above copyright notice appear in all copies and that both that
+that the original copyright notices appear in all copies and that both
 copyright notice and this permission notice appear in supporting
 documentation, and that the name of the author not be used in advertising
 or publicity pertaining to distribution of the software without specific
@@ -383,6 +432,9 @@ DEALINGS IN THE SOFTWARE.
 
 =head1 SEE ALSO
 
-L<perl>, L<Net::DNS>, L<Net::DNS::RR>, draft-ietf-dnsop-svcb-https
+L<perl> L<Net::DNS> L<Net::DNS::RR>
+L<RFC9460(2)|https://iana.org/go/rfc9460#section-2>
+
+L<Service Parameter Keys|https://iana.org/assignments/dns-svcb>
 
 =cut

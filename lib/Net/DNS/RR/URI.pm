@@ -2,7 +2,7 @@ package Net::DNS::RR::URI;
 
 use strict;
 use warnings;
-our $VERSION = (qw$Id: URI.pm 1814 2020-10-14 21:49:16Z willem $)[2];
+our $VERSION = (qw$Id: URI.pm 2003 2025-01-21 12:06:06Z willem $)[2];
 
 use base qw(Net::DNS::RR);
 
@@ -19,8 +19,7 @@ use Net::DNS::Text;
 
 
 sub _decode_rdata {			## decode rdata from wire-format octet string
-	my $self = shift;
-	my ( $data, $offset ) = @_;
+	my ( $self, $data, $offset ) = @_;
 
 	my $limit = $offset + $self->{rdlength};
 	@{$self}{qw(priority weight)} = unpack( "\@$offset n2", $$data );
@@ -48,33 +47,30 @@ sub _format_rdata {			## format rdata portion of RR string.
 
 
 sub _parse_rdata {			## populate RR from rdata in argument list
-	my $self = shift;
+	my ( $self, @argument ) = @_;
 
-	$self->$_(shift) foreach qw(priority weight target);
+	for (qw(priority weight target)) { $self->$_( shift @argument ) }
 	return;
 }
 
 
 sub priority {
-	my $self = shift;
-
-	$self->{priority} = 0 + shift if scalar @_;
+	my ( $self, @value ) = @_;
+	for (@value) { $self->{priority} = 0 + $_ }
 	return $self->{priority} || 0;
 }
 
 
 sub weight {
-	my $self = shift;
-
-	$self->{weight} = 0 + shift if scalar @_;
+	my ( $self, @value ) = @_;
+	for (@value) { $self->{weight} = 0 + $_ }
 	return $self->{weight} || 0;
 }
 
 
 sub target {
-	my $self = shift;
-
-	$self->{target} = Net::DNS::Text->new(shift) if scalar @_;
+	my ( $self, @value ) = @_;
+	for (@value) { $self->{target} = Net::DNS::Text->new($_) }
 	return $self->{target} ? $self->{target}->value : undef;
 }
 
@@ -97,8 +93,8 @@ __END__
 
 =head1 SYNOPSIS
 
-    use Net::DNS;
-    $rr = Net::DNS::RR->new('name URI priority weight target');
+	use Net::DNS;
+	$rr = Net::DNS::RR->new('name URI priority weight target');
 
 =head1 DESCRIPTION
 
@@ -116,8 +112,8 @@ other unpredictable behaviour.
 
 =head2 priority
 
-    $priority = $rr->priority;
-    $rr->priority( $priority );
+	$priority = $rr->priority;
+	$rr->priority( $priority );
 
 The priority of the target URI in this RR.
 The range of this number is 0-65535.
@@ -127,8 +123,8 @@ load across targets with equal priority.
 
 =head2 weight
 
-    $weight = $rr->weight;
-    $rr->weight( $weight );
+	$weight = $rr->weight;
+	$rr->weight( $weight );
 
 A server selection mechanism. The weight field specifies a relative
 weight for entries with the same priority.  Larger weights SHOULD be
@@ -137,8 +133,8 @@ range of this number is 0-65535.
 
 =head2 target
 
-    $target = $rr->target;
-    $rr->target( $target );
+	$target = $rr->target;
+	$rr->target( $target );
 
 The URI of the target. Resolution of the URI is according to the
 definitions for the Scheme of the URI.
@@ -157,7 +153,7 @@ Package template (c)2009,2012 O.M.Kolkman and R.W.Franks.
 
 Permission to use, copy, modify, and distribute this software and its
 documentation for any purpose and without fee is hereby granted, provided
-that the above copyright notice appear in all copies and that both that
+that the original copyright notices appear in all copies and that both
 copyright notice and this permission notice appear in supporting
 documentation, and that the name of the author not be used in advertising
 or publicity pertaining to distribution of the software without specific
@@ -174,7 +170,7 @@ DEALINGS IN THE SOFTWARE.
 
 =head1 SEE ALSO
 
-L<perl>, L<Net::DNS>, L<Net::DNS::RR>, 
-RFC7553
+L<perl> L<Net::DNS> L<Net::DNS::RR>
+L<RFC7553|https://iana.org/go/rfc7553>
 
 =cut

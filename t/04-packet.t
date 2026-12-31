@@ -1,13 +1,15 @@
 #!/usr/bin/perl
-# $Id: 04-packet.t 1818 2020-10-18 15:24:42Z willem $	-*-perl-*-
+# $Id: 04-packet.t 2035 2025-08-14 11:49:15Z willem $	-*-perl-*-
 #
 
 use strict;
 use warnings;
-use Test::More tests => 103;
+use Test::More tests => 104;
+use TestToolkit;
 
 
 use_ok('Net::DNS::Packet');
+
 
 #	new() class constructor method must return object of appropriate class
 my $object = Net::DNS::Packet->new();
@@ -20,6 +22,9 @@ ok( $object->edns,			     'edns() method works' );
 ok( $object->edns->isa('Net::DNS::RR::OPT'), 'edns() returns OPT RR object' );
 
 like( $object->string, '/HEADER/', 'string() returns representation of packet' );
+$object->header->do(1);
+$object->encode();
+like( $object->string, '/EDNS/', 'string() contains representation of EDNS' );
 $object->header->opcode('UPDATE');
 like( $object->string, '/UPDATE/', 'string() returns representation of update' );
 
@@ -47,36 +52,26 @@ ok( $q->isa('Net::DNS::Question'), 'list element is a question object' );
 is( $q->string, $question->string, 'question object correct' );
 
 
-#	data() method returns non-empty scalar
-my $packet_data = $packet->data;
-ok( $packet_data, 'packet->data() method works' );
+#	encode() method returns non-empty scalar
+my $packet_data = $packet->encode;
+ok( $packet_data,  'packet->encode() method works' );
+ok( $packet->data, 'packet->data() alias works' );
 
 
 #	new(\$data) class constructor method returns object of appropriate class
 my $packet2 = Net::DNS::Packet->new( \$packet_data );
 ok( $packet2->isa('Net::DNS::Packet'), 'new(\$data) object' );
 is( $packet2->string, $packet->string, 'decoded packet matches original' );
-is( unpack( 'H*', $packet2->data ), unpack( 'H*', $packet_data ), 'retransmitted packet matches original' );
 
-my $empty_packet = Net::DNS::Packet->new()->data;
-ok( Net::DNS::Packet->new( \$empty_packet )->string, 'decoded empty packet' );
+is( unpack( 'H*', $packet2->encode ), unpack( 'H*', $packet_data ), 'retransmitted packet matches original' );
+
+my $empty_packet = Net::DNS::Packet->new()->encode;
+ok( Net::DNS::Packet->decode( \$empty_packet )->string, 'decoded empty packet' );
 
 my $dso = Net::DNS::Packet->new();
 $dso->header->opcode('DSO');
-my $dso_packet  = $dso->data . pack( 'n2H*', 1, 2, 'beef' );
-ok( Net::DNS::Packet->new( \$dso_packet )->string, 'decoded DSO packet' );
-
-
-#	new(\$data) class constructor captures exception text when data truncated
-my @data = unpack 'C*', $packet->data;
-while (@data) {
-	pop(@data);
-	my $truncated = pack 'C*', @data;
-	my $length    = length $truncated;
-	my $object    = Net::DNS::Packet->new( \$truncated );
-	my ($exception) = split /\n/, "$@\n";
-	ok( $exception, "truncated ($length octets):\t[$exception]" );
-}
+my $dso_packet = $dso->encode . pack( 'n2H*', 1, 2, 'beef' );
+ok( Net::DNS::Packet->decode( \$dso_packet )->string, 'decoded DSO packet' );
 
 
 #	Use push() to add RRs to each section
@@ -86,41 +81,47 @@ foreach my $section (qw(answer authority additional)) {
 	my $i	= ++$index;
 	my $rr1 = Net::DNS::RR->new(
 		Name	=> "$section$i.example.test",
+		Class	=> "IN",
+		TTL	=> 3600,
 		Type	=> "A",
 		Address => "10.0.0.$i"
 		);
 	my $string1 = $rr1->string;
-	my $count1 = $update->push( $section, $rr1 );
+	my $count1  = $update->push( $section, $rr1 );
 	like( $update->string, "/$string1/", "push first RR into $section section" );
 	is( $count1, 1, "push() returns $section RR count" );
 
 	my $j	= ++$index;
 	my $rr2 = Net::DNS::RR->new(
 		Name	=> "$section$j.example.test",
+		Class	=> "IN",
+		TTL	=> 3600,
 		Type	=> "A",
 		Address => "10.0.0.$j"
 		);
 	my $string2 = $rr2->string;
-	my $count2 = $update->push( $section, $rr2 );
+	my $count2  = $update->push( $section, $rr2 );
 	like( $update->string, "/$string2/", "push second RR into $section section" );
 	is( $count2, 2, "push() returns $section RR count" );
 }
 
 # Add enough distinct labels to render compression unusable at some point
+my $longtext = 'x' x 255;
 for ( 0 .. 255 ) {
-	$update->push( 'answer', Net::DNS::RR->new( "X$_ TXT \"" . pack( "A255", "x" ) . '"' ) );
+	$update->push( 'answer', Net::DNS::RR->new("X$_ 0 IN TXT $longtext") );
 }
-$update->push( 'answer', Net::DNS::RR->new('XY TXT ""') );
-$update->push( 'answer', Net::DNS::RR->new('VW.XY TXT ""') );
+$update->push( 'answer', Net::DNS::RR->new('XY 0 IN TXT ""') );
+$update->push( 'answer', Net::DNS::RR->new('VW.XY 0 IN TXT ""') );
 
 #	Decode data buffer and compare with original
-my $buffer = $update->data;
-my $decoded = eval { Net::DNS::Packet->new( \$buffer ) };
-ok( $decoded, 'new() from data buffer works' );
+my $buffer  = $update->encode;
+my $decoded = eval { Net::DNS::Packet->decode( \$buffer ) };
+ok( $decoded, 'decode() from data buffer works' );
 is( $decoded->size, length($buffer), '$decoded->size() works' );
 $decoded->from('local');
 ok( $decoded->from(),	'$decoded->from() works' );
 ok( $decoded->string(), '$decoded->string() works' );
+
 foreach my $count (qw(qdcount ancount nscount arcount)) {
 	is( $decoded->header->$count, $update->header->$count, "check header->$count correct" );
 }
@@ -128,14 +129,8 @@ ok( $decoded->answersize, 'answersize() alias works' );
 ok( $decoded->answerfrom, 'answerfrom() alias works' );
 
 
-foreach my $section (qw(question)) {
+foreach my $section (qw(question answer authority additional)) {
 	my @original = map { $_->string } $update->$section;
-	my @content  = map { $_->string } $decoded->$section;
-	is_deeply( \@content, \@original, "check content of $section section" );
-}
-
-foreach my $section (qw(answer authority additional)) {
-	my @original = map { $_->ttl(0); $_->string } $update->$section;    # almost! need TTL defined
 	my @content  = map { $_->string } $decoded->$section;
 	is_deeply( \@content, \@original, "check content of $section section" );
 }
@@ -150,6 +145,12 @@ foreach my $section (qw(answer authority additional)) {
 }
 
 
+for my $packet ( Net::DNS::Packet->new('example.com') ) {
+	my $case1 = $packet->pop('');	## check tolerance of invalid pop
+	my $case2 = $packet->pop('bogus');
+}
+
+
 #	Test using a predefined answer.
 #	This is an answer that was generated by a bind server, with an option munged on the end.
 
@@ -157,91 +158,76 @@ my $BIND = pack( 'H*',
 '22cc85000001000000010001056461636874036e657400001e0001c00c0006000100000e100025026e730472697065c012046f6c6166c02a7754e1ae0000a8c0000038400005460000001c2000002910000000800000050000000130'
 	);
 
-my $bind = Net::DNS::Packet->new( \$BIND );
+my $bind = Net::DNS::Packet->decode( \$BIND );
 
 is( $bind->header->qdcount, 1, 'check question count in synthetic packet header' );
 is( $bind->header->ancount, 0, 'check answer count in synthetic packet header' );
 is( $bind->header->nscount, 1, 'check authority count in synthetic packet header' );
 is( $bind->header->adcount, 1, 'check additional count in synthetic packet header' );
 
-my ($rr) = $bind->additional;
-
-is( $rr->type, 'OPT',  'Additional section packet is EDNS0 type' );
-is( $rr->size, '4096', 'EDNS0 packet size correct' );
-
-
-{					## check tolerance of invalid pop
-	my $packet = Net::DNS::Packet->new('example.com');
-	my $case1  = $packet->pop('');
-	my $case2  = $packet->pop('bogus');
-}
-
-
-{					## check $packet->reply()
-	my $packet = Net::DNS::Packet->new('example.com');
-	my $reply  = $packet->reply();
+for my $packet ( Net::DNS::Packet->new('example.com') ) {
+	my $reply = $packet->reply();	## check $packet->reply()
 	ok( $reply->isa('Net::DNS::Packet'), '$packet->reply() returns packet' );
-	eval { $reply->reply(); };
-	my ($exception) = split /\n/, "$@\n";
-	ok( $exception, "reply->reply()\t[$exception]" );
+	like( $reply->string, '/HEADER/', 'reply->string() represents packet' );
+
 	my $udpmax = 2048;
-	$packet->edns->size($udpmax);
-	$packet->data;
-	is( $packet->reply($udpmax)->edns->size(), $udpmax, 'packet->reply() supports EDNS' );
+	$packet->edns->udpsize($udpmax);
+	$packet->encode;
+	is( $packet->reply($udpmax)->edns->udpsize(), $udpmax, 'packet->reply() supports EDNS' );
 }
 
 
-{					## check $packet->sigrr
-	my $packet = Net::DNS::Packet->new();
-	is( $packet->sigrr(), undef, 'sigrr() undef for empty packet' );
-	$packet->push( additional => Net::DNS::RR->new( type => 'OPT' ) );
+for my $packet ( Net::DNS::Packet->new() ) {	## check $packet->sigrr
+	my $sigrr = Net::DNS::RR->new( type => 'TSIG' );
+	my $other = Net::DNS::RR->new( type => 'AAAA' );
+	$packet->unique_push( 'additional' => $other );
 	is( $packet->sigrr(),  undef, 'sigrr() undef for unsigned packet' );
 	is( $packet->verify(), undef, 'verify() fails for unsigned packet' );
 	ok( $packet->verifyerr(), 'verifyerr() returned for unsigned packet' );
+	is( ref( $packet->sign_tsig($sigrr) ), ref($sigrr), 'sign_tsig() returns TSIG record' );
+	is( $packet->verifyerr(),	       '',	    'verifyerr() returns empty string' );
+	$packet->push( 'additional' => $sigrr );
+	is( ref( $packet->sigrr() ), ref($sigrr), 'sigrr() returns TSIG record' );
 }
 
 
-{					## go through the motions of SIG0
-	my $packet = Net::DNS::Packet->new('example.com');
-	my $sig = Net::DNS::RR->new( type => 'SIG' );
-	ok( $packet->sign_sig0($sig), 'sign_sig0() returns SIG0 record' );
-	is( ref( $packet->sigrr() ), ref($sig), 'sigrr() returns SIG RR' );
-
-	eval { $packet->sign_sig0( [] ); };
-	my ($exception) = split /\n/, "$@\n";
-	ok( $exception, "sign_sig0([])\t[$exception]" );
-}
-
-
-{					## check exception raised for bad TSIG
-	my $packet = Net::DNS::Packet->new('example.com');
-	my $bogus = Net::DNS::RR->new( type => 'NULL' );
-	eval { $packet->sign_tsig($bogus); };
-	my ($exception) = split /\n/, "$@\n";
-	ok( $exception, "sign_tsig([])\t[$exception]" );
-}
-
-
-eval {					## exercise dump and debug diagnostics
+eval {					## no critic		# exercise dump and debug diagnostics
 	require IO::File;
 	require Data::Dumper;
 	local $Data::Dumper::Maxdepth;
 	local $Data::Dumper::Sortkeys;
-	my $packet = Net::DNS::Packet->new();
-	my $buffer  = $packet->data;
+	local $Data::Dumper::Useqq;
+	my $packet  = Net::DNS::Packet->new();
+	my $buffer  = $packet->encode;
 	my $corrupt = substr $buffer, 0, 10;
 	my $file    = '04-packet.txt';
 	my $handle  = IO::File->new( $file, '>' ) || die "Could not open $file for writing";
 	select( ( select($handle), $packet->dump )[0] );
 	$Data::Dumper::Maxdepth = 6;
 	$Data::Dumper::Sortkeys = 1;
+	$Data::Dumper::Useqq	= 1;
 	select( ( select($handle), $packet->dump )[0] );
-	select( ( select($handle), Net::DNS::Packet->new( \$buffer,  1 )->dump )[0] );
-	select( ( select($handle), Net::DNS::Packet->new( \$corrupt, 1 ) )[0] );
+	select( ( select($handle), Net::DNS::Packet->decode( \$buffer,	1 )->dump )[0] );
+	select( ( select($handle), Net::DNS::Packet->decode( \$corrupt, 1 ) )[0] );
 	close($handle);
 	unlink($file);
 };
 
+
+for my $packet ( Net::DNS::Packet->new(qw(example.com. A IN)) ) {
+	my $wire = $packet->encode;
+	while ( length($wire) ) {
+		chop($wire);
+		my $n = length($wire);	## Note: need to re-raise exception trapped by constructor
+		exception( "decode truncated ($n octets)", sub { Net::DNS::Packet->decode( \$wire ); die } );
+	}
+
+	my $sig = Net::DNS::RR->new( type => 'SIG' );
+	exception( 'reply->reply()', sub { $packet->reply->reply } );
+	exception( 'sign_tsig(...)', sub { $packet->sign_tsig($packet) } );
+	exception( 'sign_sig0(...)', sub { $packet->sign_sig0($packet) } );
+	exception( 'sig0 verify()',  sub { $packet->sign_sig0($sig); $packet->verify } );
+}
 
 exit;
 
